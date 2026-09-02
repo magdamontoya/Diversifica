@@ -37,6 +37,9 @@ MAX_PERD_BASE = 90
 META_DIARIA   = 300
 STOP_DIARIO   = 200
 PCT_COMPOUND  = 0.40
+
+# Pepperstone: indices valen 1.0/punto (Doo Prime 10.0) -> x10 para misma exposicion
+LOTES_POR_SIM = {'XAUUSD': 1.0, 'US30': 10.0, 'NAS100': 10.0}
 D1_SMA_RAPIDA = 5
 D1_SMA_LENTA  = 10
 # ================================================================
@@ -85,9 +88,10 @@ def calcular_gan_obj(balance):
     return gan_obj, max_perd, factor
 
 
-def calcular_lotes(balance):
+def calcular_lotes(balance, simbolo=None):
     factor = max(1.0, 1.0 + PCT_COMPOUND * (balance / CAPITAL_BASE - 1.0))
-    lotes  = round(min(LOTES_BASE * factor, LOTES_MAX), 2)
+    mult   = LOTES_POR_SIM.get(simbolo, 1.0) if simbolo else 1.0
+    lotes  = round(min(LOTES_BASE * factor * mult, LOTES_MAX * mult), 2)
     return lotes
 
 
@@ -337,12 +341,13 @@ def analizar_y_operar(balance, gan_obj, max_perd, pnl_total):
         log("  Maximo de posiciones alcanzado")
         return
 
-    lotes = calcular_lotes(balance)
-    log(f"  Lotes calculados: {lotes} (base:{LOTES_BASE} factor:{round(max(1.0, 1.0 + PCT_COMPOUND*(balance/CAPITAL_BASE-1.0)),2)}x)")
+    factor_log = round(max(1.0, 1.0 + PCT_COMPOUND*(balance/CAPITAL_BASE-1.0)), 2)
+    log(f"  Factor de lotaje: {factor_log}x (base:{LOTES_BASE})")
 
     senales = []
     for simbolo in S1['instrumentos']:
         if simbolo in simbolos_abiertos: continue
+        lotes = calcular_lotes(balance, simbolo)
         df = descargar_datos_h1(simbolo)
         if df is None:
             log(f"    {simbolo}: sin datos H1")
@@ -488,3 +493,5 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
