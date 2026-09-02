@@ -31,6 +31,7 @@ LOTES_MAX     = 5.0
 META_DIARIA   = 300
 STOP_DIARIO   = 200
 PCT_COMPOUND  = 0.40
+LOTES_POR_SIM = {'XAUUSD': 1.0, 'US30': 10.0, 'NAS100': 10.0}
 D1_R, D1_L    = 5, 10
 BARRAS_H1     = 250
 BARRAS_D1     = 60
@@ -102,9 +103,10 @@ def obtener_vix():
     return 18.0
 
 
-def calcular_lotes(balance):
+def calcular_lotes(balance, sim=None):
     f = max(1.0, 1.0 + PCT_COMPOUND*(balance/CAPITAL_BASE - 1.0))
-    return round(min(LOTES_BASE*f, LOTES_MAX), 2)
+    m = LOTES_POR_SIM.get(sim, 1.0) if sim else 1.0
+    return round(min(LOTES_BASE*f*m, LOTES_MAX*m), 2)
 
 
 def senal_tendencia(df, sim, tend):
@@ -226,9 +228,11 @@ for p in pos_bot:
     print('     ' + p.symbol + ' ' + t + ' ' + str(p.volume) + ' @ ' +
           str(round(p.price_open,2)) + '  P&L ' + str(round(p.profit,2)))
 
-lotes = calcular_lotes(balance)
 print('')
-print('  Balance: ' + str(round(balance,2)) + '  ->  lotes que usaria: ' + str(lotes))
+print('  Balance: ' + str(round(balance,2)))
+print('  Lotes por instrumento:')
+for _s in S1['instrumentos']:
+    print('     ' + _s.ljust(9) + str(calcular_lotes(balance, _s)))
 
 # ---- analisis por instrumento ----
 print('')
@@ -321,3 +325,6 @@ else:
 
 print('=' * 74)
 mt5.shutdown()
+
+
+
