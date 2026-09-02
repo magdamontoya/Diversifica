@@ -1,0 +1,7 @@
+﻿claves.py
+*.csv
+*.log
+*.zip
+backup_dooprime/
+__pycache__/
+*.pyc
