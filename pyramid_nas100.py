@@ -44,7 +44,7 @@ while True:
             'magic': 99999999,
             'comment': 'Pyramid N1',
             'type_time': mt5.ORDER_TIME_GTC,
-            'type_filling': 2,
+            'type_filling': 1,
         }
         result = mt5.order_send(req)
         if result.retcode == 10009:
@@ -65,7 +65,7 @@ while True:
             'magic': 99999999,
             'comment': 'Pyramid N2',
             'type_time': mt5.ORDER_TIME_GTC,
-            'type_filling': 2,
+            'type_filling': 1,
         }
         result = mt5.order_send(req)
         if result.retcode == 10009:
@@ -76,3 +76,4 @@ while True:
 
 mt5.shutdown()
 print('Pyramiding completado')
+

@@ -16,8 +16,9 @@ if pos:
             'magic': p.magic,
             'comment': 'Cierre urgente',
             'type_time': mt5.ORDER_TIME_GTC,
-            'type_filling': 2,
+            'type_filling': 1,
         }
         result = mt5.order_send(req)
         print(p.symbol, p.volume, result.retcode, result.comment)
 mt5.shutdown()
+

@@ -120,7 +120,7 @@ for arch in sorted(archivos):
     # --- filling modes: Pepperstone usa 2 ---
     n = len(re.findall(r"'type_filling':\s*[012]", texto))
     if n:
-        texto = re.sub(r"'type_filling':\s*[012]", "'type_filling': 2", texto)
+        texto = re.sub(r"'type_filling':\s*[012]", "'type_filling': 1", texto)
         cambios.append('filling->2 (' + str(n) + ')')
 
     n = len(re.findall(r"'filling':\s*\{[^}]*\}", texto))
@@ -171,3 +171,4 @@ print('OJO: SpotBrent vale 100/punto, no 1000 como XBRUSD en Doo Prime.')
 print('     Para la misma exposicion necesitas 10x mas lotes.')
 print('     NatGas vale 10000/punto â€” extremadamente sensible.')
 print('=' * 74)
+

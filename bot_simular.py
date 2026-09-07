@@ -250,6 +250,8 @@ for sim in instrumentos:
         print('    Ya tiene posicion abierta â€” el bot no abriria otra')
         continue
 
+    lotes = calcular_lotes(balance, sim)
+    lotes = calcular_lotes(balance, sim)
     df = datos_h1(sim)
     if df is None:
         print('    Sin datos H1 suficientes')
@@ -325,6 +327,8 @@ else:
 
 print('=' * 74)
 mt5.shutdown()
+
+
 
 
 

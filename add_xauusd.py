@@ -15,7 +15,7 @@ req = {
     'magic': 99999999,
     'comment': 'Promedio XAUUSD',
     'type_time': mt5.ORDER_TIME_GTC,
-    'type_filling': 2,
+    'type_filling': 1,
 }
 result = mt5.order_send(req)
 print('Retcode:', result.retcode)
@@ -23,3 +23,4 @@ print('Precio:', precio)
 print('Comentario:', result.comment)
 print('Nuevo promedio:', round((4088.13 + precio) / 2, 2))
 mt5.shutdown()
+

@@ -17,7 +17,7 @@ req = {
     'magic': 99999999,
     'comment': 'Manual BUY GER40',
     'type_time': mt5.ORDER_TIME_GTC,
-    'type_filling': 2,
+    'type_filling': 1,
 }
 result = mt5.order_send(req)
 print('Retcode:', result.retcode)
@@ -26,3 +26,4 @@ print('SL:', sl)
 print('TP:', tp)
 print('Comentario:', result.comment)
 mt5.shutdown()
+

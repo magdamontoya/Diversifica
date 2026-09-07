@@ -60,7 +60,7 @@ S1 = {
     'max_trades':   3,
     'spreads':      {'XAUUSD': 18.0, 'US30': 2.0, 'NAS100': 1.0},
     'valor_punto':  {'XAUUSD': 100.0, 'US30': 1.0, 'NAS100': 1.0},
-    'filling':      {'XAUUSD': 2, 'US30': 2, 'NAS100': 2},
+    'filling':      {'XAUUSD': 1, 'US30': 1, 'NAS100': 1},
 }
 
 
@@ -493,5 +493,6 @@ def main():
 
 if __name__ == '__main__':
     main()
+
 
 
