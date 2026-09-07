@@ -2,6 +2,9 @@
 *.csv
 *.log
 *.zip
+*.json
+*.txt
 backup_dooprime/
+datos_pepperstone/
 __pycache__/
 *.pyc
