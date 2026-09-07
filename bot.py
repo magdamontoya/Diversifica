@@ -30,13 +30,13 @@ ET_TZ = pytz.timezone('America/New_York')
 VIX_MAX       = 25.0
 MAGIC_NUMBER  = 20260608
 CAPITAL_BASE  = 8_000
-LOTES_BASE    = 0.25
+LOTES_BASE    =   0.3
 LOTES_MAX     = 5.0
 GAN_OBJ_BASE  = 150
 MAX_PERD_BASE = 90
-META_DIARIA   = 300
+META_DIARIA   =  999999
 STOP_DIARIO   = 200
-PCT_COMPOUND  = 0.40
+PCT_COMPOUND  =  0.0
 
 # Pepperstone: indices valen 1.0/punto (Doo Prime 10.0) -> x10 para misma exposicion
 LOTES_POR_SIM = {'XAUUSD': 1.0, 'US30': 10.0, 'NAS100': 10.0}
@@ -493,6 +493,10 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+
+
 
 
 

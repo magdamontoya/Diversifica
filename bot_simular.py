@@ -26,9 +26,9 @@ MT5_PATH = 'C:/Program Files/Pepperstone MetaTrader 5/terminal64.exe'
 VIX_MAX       = 25.0
 MAGIC         = 20260608
 CAPITAL_BASE  = 8_000
-LOTES_BASE    = 0.25
+LOTES_BASE    =  0.042
 LOTES_MAX     = 5.0
-META_DIARIA   = 300
+META_DIARIA   =  999999
 STOP_DIARIO   = 200
 PCT_COMPOUND  = 0.40
 LOTES_POR_SIM = {'XAUUSD': 1.0, 'US30': 10.0, 'NAS100': 10.0}
@@ -327,6 +327,9 @@ else:
 
 print('=' * 74)
 mt5.shutdown()
+
+
+
 
 
 
