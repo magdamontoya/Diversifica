@@ -1,6 +1,6 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 # ================================================================
-# CALCULADORA DE LOTES — Doo Prime -> Pepperstone
+# CALCULADORA DE LOTES â€” Doo Prime -> Pepperstone
 #
 # Traduce el tamano que usabas en Doo Prime al equivalente
 # en Pepperstone, y muestra coste real, margen y riesgo.
@@ -45,7 +45,7 @@ ALIAS = {
     'GAS': 'NatGas', 'XNGUSD': 'NatGas',
 }
 
-COMISION_LADO = 3.5   # cuenta Razor
+COMISION_LADO = 0.0   # cuenta Razor
 
 if not mt5.initialize(MT5_PATH):
     print('Error MT5: ' + str(mt5.last_error()))
@@ -76,11 +76,11 @@ def datos(sim):
 
 
 # ================================================================
-# MODO 1 — TABLA COMPLETA
+# MODO 1 â€” TABLA COMPLETA
 # ================================================================
 if not args:
     print('=' * 88)
-    print('EQUIVALENCIA DE LOTES — DOO PRIME -> PEPPERSTONE')
+    print('EQUIVALENCIA DE LOTES â€” DOO PRIME -> PEPPERSTONE')
     if cuenta:
         print('Balance: ' + format(cuenta.balance, ',.2f') +
               ' | Equity: ' + format(cuenta.equity, ',.2f') +
@@ -118,7 +118,7 @@ if not args:
 
 
 # ================================================================
-# MODO 2 — INSTRUMENTO CONCRETO
+# MODO 2 â€” INSTRUMENTO CONCRETO
 # ================================================================
 arg = args[0].upper()
 SIM = ALIAS.get(arg, arg)
