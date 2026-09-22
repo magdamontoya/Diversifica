@@ -1,10 +1,16 @@
-﻿claves.py
-*.csv
-*.log
+# --- Diversifica: nunca subir a GitHub ---
+# secretos
+claves.py
+.env
+*.key
+# datos pesados y resultados
 *.zip
-*.json
-*.txt
-backup_dooprime/
-datos_pepperstone/
+*.csv
+datos_*/
+data_*/
+# registros y estado del dia
+log*.txt
+plan_hoy.json
+# python
 __pycache__/
 *.pyc

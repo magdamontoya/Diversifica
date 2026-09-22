@@ -1,0 +1,3 @@
+Scripts archivados el 2026-09-22.
+No se usan en la operativa actual. Se conservan con su historial de Git.
+Para recuperar uno: copiarlo de vuelta a C:\diversifica

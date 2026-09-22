@@ -1,0 +1,57 @@
+{
+  "fecha": "2026-08-05",
+  "hora": "10:48",
+  "dxy": {
+    "sesgo": "NEUTRAL",
+    "score": 0.5
+  },
+  "eia": {
+    "sesgo": "BEARISH",
+    "score": 0.963
+  },
+  "XBRUSD": {
+    "sesgo_final": "BULLISH",
+    "confianza": 0.422,
+    "operar": true,
+    "sesgo_noticias": "BULLISH",
+    "sesgo_macro": "NEUTRAL",
+    "sesgo_supply": "BULLISH",
+    "score_cruce": 0.422,
+    "n_noticias": 10,
+    "top_titulares": [
+      "Aramco Profit Jumps 33 Pct",
+      "Bessent Says U.S. And Iran Could Reach Deal To Open Strait Of Hormuz ‘Today Or T",
+      "Qatar says draft US-Iran talks proposal in circulation as mediators push to ease"
+    ]
+  },
+  "XTIUSD": {
+    "sesgo_final": "BULLISH",
+    "confianza": 0.411,
+    "operar": true,
+    "sesgo_noticias": "BULLISH",
+    "sesgo_macro": "NEUTRAL",
+    "sesgo_supply": "BULLISH",
+    "score_cruce": 0.411,
+    "n_noticias": 3,
+    "top_titulares": [
+      "President Prabowo orders no increase in subsidized fuel prices",
+      "Sensex today | Stock Market Highlights: Markets end in the red; Sensex drops 210",
+      "July’s Top Commodity Performers and Underperformers"
+    ]
+  },
+  "XNGUSD": {
+    "sesgo_final": "BULLISH",
+    "confianza": 0.19,
+    "operar": false,
+    "sesgo_noticias": "NEUTRAL",
+    "sesgo_macro": "NEUTRAL",
+    "sesgo_supply": "BULLISH",
+    "score_cruce": 0.19,
+    "n_noticias": 0,
+    "top_titulares": [
+      "Qatar, Bessent Signal Progress on Short Term USA-Iran Deal",
+      "Oil Slides After Qatar, U.S. Signal Progress on Iran Talks",
+      "Aramco Profit Jumps 33 Pct"
+    ]
+  }
+}
