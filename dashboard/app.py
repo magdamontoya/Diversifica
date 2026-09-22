@@ -8,8 +8,10 @@
 #              perfil de volumen, precio de compra y venta, tendencia del plan,
 #              squeeze, RSI, flujo de compradores/vendedores, rangos y setup
 #   Historial  todas las operaciones cerradas, con filtros y estadisticas
-#   Recap      ayer y semana: precios, correlaciones, base historica y un
-#              informe de noticias, Fed y analistas (Claude + busqueda web)
+#   Noticias   titulares de 10 fuentes gratuitas, cada 10 minutos, con su tono,
+#              y la agenda economica con los datos de alto impacto
+#   Recap      ayer y semana: precios, correlaciones, base historica, agenda,
+#              titulares y un texto listo para pegar en Claude
 #   Plan diario  que instrumentos, en que direccion, donde entrar, stop,
 #              objetivo, lotes para el 1%, rango esperado, razones y avisos
 #
@@ -30,6 +32,7 @@ import streamlit as st
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analisis as A
 import informes as I
+import noticias as N
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
 
@@ -97,7 +100,28 @@ def cabecera():
 
 
 cabecera()
-tab_res, tab_merc, tab_hist, tab_recap, tab_plan = st.tabs(['Resumen', 'Mercados', 'Historial', 'Recap', 'Plan diario'])
+tab_res, tab_merc, tab_hist, tab_not, tab_recap, tab_plan = st.tabs(
+    ['Resumen', 'Mercados', 'Historial', 'Noticias', 'Recap', 'Plan diario'])
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def refrescar_noticias():
+    return N.actualizar()          # como mucho una vez cada 10 minutos
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def refrescar_agenda():
+    return N.actualizar_agenda()   # como mucho una vez por hora
+
+
+try:
+    ESTADO_FUENTES = refrescar_noticias()
+except Exception as e:
+    ESTADO_FUENTES = pd.DataFrame([dict(fuente='todas', estado='error: ' + str(e)[:80])])
+try:
+    refrescar_agenda()
+except Exception:
+    pass
 
 # ================================================================
 # RESUMEN
@@ -226,6 +250,12 @@ def panel(an):
         if len(pf_v):
             st.dataframe(pf_v[['nivel', 'neto', 'fuerza', 'distancia']].assign(perfil=nombre), hide_index=True,
                          width='stretch', key='venta_' + nombre + an['simbolo'])
+    ult = N.titulares(12, an['simbolo'], limite=5)
+    if len(ult):
+        st.markdown('**Ultimas noticias**')
+        for _, n in ult.iterrows():
+            marca = {'positivo': '🟢', 'negativo': '🔴'}.get(n['tono'], '⚪')
+            st.markdown(marca + ' ' + n['fecha'].strftime('%H:%M') + ' · [' + n['titulo'] + '](' + n['enlace'] + ')')
     if len(an['rangos']):
         st.markdown('**Rangos** (posicion del precio dentro de cada ventana)')
         st.dataframe(an['rangos'], hide_index=True, width='stretch', key='rangos_' + an['simbolo'])
@@ -289,35 +319,64 @@ with tab_hist:
 
 
 # ================================================================
-# RECAP Y PLAN DIARIO
+# NOTICIAS
 # ================================================================
-def mostrar_informe(res):
-    st.caption('Generado el ' + res['generado'] + ' (hora UK) con ' + res['modelo'] + '. Separa hechos de opiniones; revisa las fuentes.')
-    st.markdown(res['texto'])
-    if res.get('fuentes'):
-        with st.expander('Fuentes (' + str(len(res['fuentes'])) + ')'):
-            for f in res['fuentes']:
-                st.markdown('- [' + f['titulo'] + '](' + f['url'] + ')')
+def tabla_titulares(d, clave):
+    if len(d) == 0:
+        st.caption('Sin titulares en este periodo.'); return
+    x = d[['fecha', 'fuente', 'tono', 'titulo', 'enlace']].copy()
+    x['fecha'] = x['fecha'].dt.strftime('%d/%m %H:%M')
+    st.dataframe(x, hide_index=True, width='stretch', key=clave,
+                 column_config={'enlace': st.column_config.LinkColumn('enlace', display_text='abrir')})
 
 
-def bloque_informe(tipo_archivo, etiqueta, generar):
-    hoy = datetime.now(A.UK).strftime('%Y-%m-%d')
-    guardado = I.informe_guardado(tipo_archivo, hoy)
-    if not I.hay_clave():
-        st.info('Para el informe de noticias y analistas, anade tu clave de la API de Claude en C:\\diversifica\\claves.py:  '
-                'ANTHROPIC_API_KEY = "sk-ant-..."  y reinicia el dashboard. Los datos de arriba funcionan sin ella.')
-        return
-    texto_boton = ('Actualizar ' if guardado else 'Generar ') + etiqueta
-    if st.button(texto_boton, key='btn_' + tipo_archivo):
-        with st.spinner('Buscando noticias y escribiendo el informe. Tarda uno o dos minutos...'):
-            try:
-                guardado = generar()
-            except Exception as e:
-                st.error('No se pudo generar: ' + str(e))
-    if guardado:
-        mostrar_informe(guardado)
-    else:
-        st.caption('Todavia no hay informe de hoy. Se genera solo cuando pulsas el boton y queda guardado todo el dia.')
+def avisos_eventos():
+    ev = N.proximos_eventos(24)
+    ahora = datetime.now(A.UK).replace(tzinfo=None)
+    for _, e in ev.iterrows():
+        mins = (e['fecha'] - ahora).total_seconds() / 60
+        cuando = ('en ' + str(int(mins)) + ' minutos') if 0 <= mins < 120 else (e['hora_uk'] if mins >= 0 else 'hace ' + str(int(-mins)) + ' min')
+        texto = 'Dato de impacto ALTO ' + cuando + ': ' + str(e['pais']) + ' ' + str(e['evento'])
+        (st.error if -15 <= mins <= 30 else st.warning)(texto + ('  — no abrir 15 minutos antes ni despues' if -15 <= mins <= 30 else ''))
+
+
+with tab_not:
+    @st.fragment(run_every=max(refresco, 60))
+    def pestana_noticias():
+        avisos_eventos()
+        c1, c2 = st.columns([2, 3])
+        with c1:
+            st.subheader('Tono de las noticias (24 h)')
+            t = N.resumen_tono(24)
+            st.dataframe(t.style.map(color_pnl, subset=['balance']), hide_index=True, width='stretch', key='tono24')
+            st.caption('Tono de cada titular segun ' + N.motor_tono() + '. Mide si la noticia suena positiva o negativa; '
+                       'no dice por si solo hacia donde ira el precio.')
+            st.subheader('Agenda de hoy y manana')
+            hoy0 = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+            ag = N.agenda(hoy0, hoy0 + timedelta(days=2))
+            if len(ag):
+                st.dataframe(ag.drop(columns=['fecha']), hide_index=True, width='stretch', key='agenda_not')
+            else:
+                st.caption('Sin eventos de impacto alto o medio (o la agenda no se pudo descargar).')
+        with c2:
+            st.subheader('Titulares')
+            f1, f2 = st.columns(2)
+            inst = f1.selectbox('Instrumento', ['Todos'] + list(N.NOMBRES.values()), key='f_inst')
+            horas = f2.selectbox('Periodo', [3, 12, 24, 72, 168], index=2, format_func=lambda h: str(h) + ' horas', key='f_horas')
+            clave = next((k for k, v in N.NOMBRES.items() if v == inst), None)
+            tabla_titulares(N.titulares(horas, clave), 'tit_not')
+        with st.expander('Estado de las fuentes (se actualizan cada 10 minutos)'):
+            st.dataframe(ESTADO_FUENTES, hide_index=True, width='stretch', key='fuentes')
+    pestana_noticias()
+
+
+# ================================================================
+# RECAP
+# ================================================================
+def bloque_copiar(texto, clave):
+    st.markdown('**Analisis escrito, gratis:** copia este texto con el boton de la esquina superior derecha del recuadro '
+                'y pegalo en tu chat de Claude. Lleva todos los datos, la agenda y los titulares.')
+    st.code(texto, language=None)
 
 
 @st.cache_data(ttl=600, show_spinner='Calculando el recap...')
@@ -357,11 +416,31 @@ with tab_recap:
                     st.dataframe(bh, hide_index=True, width='stretch', key='bh_' + tipo)
                 st.caption('Lo que hizo cada instrumento en el ' + ('dia' if tipo == 'ayer' else 'semana') +
                            ' siguiente a otros periodos parecidos al ultimo. Es estadistica del pasado, no una prediccion.')
-            st.subheader('Noticias, Fed y analistas')
-            bloque_informe('recap_' + tipo, 'recap de ' + ('ayer' if tipo == 'ayer' else 'la semana'),
-                           lambda tipo=tipo: I.generar_recap(tipo))
+            horas_tit = 36 if tipo == 'ayer' else 24 * 8
+            hoy0 = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+            ag = N.agenda(hoy0 - timedelta(days=1 if tipo == 'ayer' else 7), hoy0 + timedelta(days=1 if tipo == 'ayer' else 0))
+            st.subheader('Agenda del periodo')
+            if len(ag):
+                st.dataframe(ag.drop(columns=['fecha']), hide_index=True, width='stretch', key='ag_' + tipo)
+            else:
+                st.caption('Sin eventos archivados para este periodo. La agenda se va guardando desde que arranca el dashboard.')
+            st.subheader('Noticias y tono')
+            st.dataframe(N.resumen_tono(horas_tit).style.map(color_pnl, subset=['balance']), hide_index=True,
+                         width='stretch', key='tono_' + tipo)
+            tit_por_inst = {}
+            for k, nombre in N.NOMBRES.items():
+                d = N.titulares(horas_tit, k)
+                tit_por_inst[nombre] = d
+                with st.expander(nombre + ' — ' + str(len(d)) + ' titulares'):
+                    tabla_titulares(d.head(40), 'tit_' + tipo + '_' + k)
+            if tipo == 'semanal':
+                st.caption('El archivo de noticias empieza el dia que arrancas el dashboard: la primera semana estara incompleta.')
+            bloque_copiar(I.texto_recap(tipo, rp, bh, corr, tit_por_inst, ag), 'copiar_' + tipo)
 
 
+# ================================================================
+# PLAN DIARIO
+# ================================================================
 @st.cache_data(ttl=60, show_spinner='Calculando el plan...')
 def datos_plan(equity_redondeado):
     return I.plan_diario(equity_redondeado)
@@ -376,13 +455,15 @@ with tab_plan:
     st.subheader('Plan de hoy — ' + _dias[_hoy.weekday()] + ' ' + _hoy.strftime('%d/%m/%Y'))
     st.caption('Estrategia: ' + I.ESTRATEGIA + ' Es la unica que supero la validacion en los backtests, con una ventaja '
                'pequena y pendiente de confirmar en cuenta demo. Esto es analisis, no asesoramiento financiero.')
+    avisos_eventos()
     st.dataframe(tabla[['instrumento', 'simbolo', 'd1', 'h1', 'direccion', 'fuerza', 'en_el_plan']],
                  hide_index=True, width='stretch', key='plan_tabla')
     if not fichas:
         st.warning('Hoy ningun instrumento tiene la tendencia diaria y la horaria de acuerdo. El plan es no operar.')
+    tit_plan = {}
     for f in fichas:
         d = f['dec']
-        fmt = lambda x: '-' if x is None else '{:,.{d}f}'.format(x, d=d)
+        fmt = lambda x, d=d: '-' if x is None else '{:,.{d}f}'.format(x, d=d)
         with st.container(border=True):
             st.markdown('### ' + f['direccion'] + ' ' + f['instrumento'] + ' (' + f['simbolo'] + ')')
             k = st.columns(6)
@@ -408,8 +489,8 @@ with tab_plan:
             with der:
                 st.markdown('**Cuidado**')
                 if f['avisos']:
-                    for a in f['avisos']:
-                        st.warning(a)
+                    for a_ in f['avisos']:
+                        st.warning(a_)
                 else:
                     st.caption('Sin avisos.')
             z1, z2 = st.columns(2)
@@ -421,8 +502,20 @@ with tab_plan:
                 z2.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (24 horas)')
                 z2.dataframe(f['zona24'][['nivel', 'neto', 'fuerza', 'distancia']], hide_index=True, width='stretch',
                              key='z24_' + f['simbolo'])
+            tn = N.titulares(12, f['simbolo'])
+            tit_plan[f['instrumento']] = tn
+            with st.expander('Noticias de las ultimas 12 horas (' + str(len(tn)) + ')'):
+                tabla_titulares(tn.head(20), 'tit_plan_' + f['simbolo'])
+    tit_plan['Macro / Fed'] = N.titulares(12, 'MACRO')
     st.subheader('Reglas para reducir el riesgo')
     for r in I.REGLAS_RIESGO:
         st.markdown('- ' + r)
-    st.subheader('Agenda y analistas de hoy')
-    bloque_informe('plan_analistas', 'agenda y opinion de analistas', lambda: I.generar_analistas_plan(fichas, tabla))
+    hoy0 = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+    ag_hoy = N.agenda(hoy0, hoy0 + timedelta(days=1))
+    st.subheader('Agenda de hoy')
+    if len(ag_hoy):
+        st.dataframe(ag_hoy.drop(columns=['fecha']), hide_index=True, width='stretch', key='ag_plan')
+    else:
+        st.caption('Sin eventos de impacto alto o medio hoy (o la agenda no se pudo descargar).')
+    st.subheader('Que dicen los analistas')
+    bloque_copiar(I.texto_plan(tabla, fichas, tit_plan, ag_hoy), 'copiar_plan')

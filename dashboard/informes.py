@@ -1,17 +1,12 @@
 # -*- coding: utf-8 -*-
 # ================================================================
-# INFORMES.PY — recap de ayer, recap semanal y plan diario
+# INFORMES.PY — recap de ayer, recap semanal y plan diario (gratis)
 #
-# Dos capas:
-#   1. DATOS (siempre, gratis): precios, cambios, rangos, correlaciones,
-#      base historica y el plan cuantitativo, todo calculado desde MT5.
-#   2. NOTICIAS Y ANALISTAS (opcional): un informe escrito por Claude con
-#      busqueda web, con sus fuentes. Solo se genera cuando pulsas el boton
-#      y se guarda para no volver a pagarlo el mismo dia.
-#
-# Para la capa 2 hace falta una clave de la API de Claude en claves.py:
-#     ANTHROPIC_API_KEY = 'sk-ant-...'
-#     ANTHROPIC_MODELO  = 'claude-sonnet-5'      (opcional)
+#   Datos:    precios, cambios, rangos, correlaciones, base historica y el
+#             plan cuantitativo, todo calculado desde MT5.
+#   Noticias: vienen de noticias.py (RSS, agenda y tono, sin claves).
+#   Analisis escrito: el dashboard prepara un texto con todo lo anterior
+#             para copiarlo y pegarlo en tu chat de Claude.
 # ================================================================
 
 import os, sys, json
@@ -19,14 +14,11 @@ from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
-import requests
 import MetaTrader5 as mt5
 
 import analisis as A
 
-CARPETA = os.environ.get('DIVERSIFICA_INFORMES', 'C:/diversifica/informes')
 CONTEXTO = {'USDX': 'Dolar (indice)'}          # se usa en correlaciones si el simbolo existe
-MODELO_DEFECTO = 'claude-sonnet-5'
 ESTRATEGIA = ('Rebote en nodo de volumen de 4 horas, en la direccion del dia (tendencia diaria y horaria de acuerdo), '
               'stop a 1.5 ATR de 5 minutos mas el spread, objetivo 1:1, riesgo del 1%.')
 
@@ -34,22 +26,6 @@ ESTRATEGIA = ('Rebote en nodo de volumen de 4 horas, en la direccion del dia (te
 # ================================================================
 # UTILIDADES
 # ================================================================
-def _config():
-    clave = os.environ.get('ANTHROPIC_API_KEY'); modelo = os.environ.get('ANTHROPIC_MODELO')
-    try:
-        sys.path.insert(0, 'C:/diversifica')
-        import claves
-        clave = clave or getattr(claves, 'ANTHROPIC_API_KEY', None)
-        modelo = modelo or getattr(claves, 'ANTHROPIC_MODELO', None)
-    except Exception:
-        pass
-    return clave, modelo or MODELO_DEFECTO
-
-
-def hay_clave():
-    return bool(_config()[0])
-
-
 def _atr(d, n=14):
     return A.true_range(d).rolling(n).mean()
 
@@ -239,107 +215,67 @@ REGLAS_RIESGO = [
 
 
 # ================================================================
-# CAPA 2 — NOTICIAS Y ANALISTAS (Claude + busqueda web)
+# TEXTO PARA PEGAR EN CLAUDE
 # ================================================================
-def _ruta(tipo, fecha):
-    os.makedirs(CARPETA, exist_ok=True)
-    return os.path.join(CARPETA, tipo + '_' + fecha + '.json')
-
-
-def informe_guardado(tipo, fecha):
-    p = _ruta(tipo, fecha)
-    if os.path.exists(p):
-        try: return json.load(open(p, encoding='utf-8'))
-        except Exception: return None
-    return None
-
-
-def _llamar_claude(prompt, max_busquedas=8):
-    clave, modelo = _config()
-    if not clave:
-        raise RuntimeError('Falta ANTHROPIC_API_KEY en claves.py')
-    cab = {'x-api-key': clave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'}
-    herramientas = [{'type': 'web_search_20250305', 'name': 'web_search', 'max_uses': max_busquedas}]
-    mensajes = [{'role': 'user', 'content': prompt}]
-    bloques = []
-    for _ in range(4):                       # la busqueda puede pausar el turno y hay que continuarlo
-        r = requests.post('https://api.anthropic.com/v1/messages', headers=cab, timeout=300,
-                          json={'model': modelo, 'max_tokens': 6000, 'tools': herramientas, 'messages': mensajes})
-        if r.status_code != 200:
-            raise RuntimeError('API de Claude: ' + str(r.status_code) + ' ' + r.text[:300])
-        data = r.json()
-        bloques += data.get('content', [])
-        if data.get('stop_reason') != 'pause_turn':
-            break
-        mensajes = [{'role': 'user', 'content': prompt}, {'role': 'assistant', 'content': data['content']}]
-    texto, fuentes, vistas = [], [], set()
-    for b in bloques:
-        if b.get('type') != 'text': continue
-        texto.append(b.get('text', ''))
-        for c in b.get('citations') or []:
-            url = c.get('url')
-            if url and url not in vistas:
-                vistas.add(url); fuentes.append(dict(titulo=c.get('title') or url, url=url))
-    return ''.join(texto).strip(), fuentes, modelo
-
-
 def _tabla_md(df, cols):
     if df is None or len(df) == 0: return '(sin datos)'
-    return df[cols].to_string(index=False)
+    return df[[c for c in cols if c in df.columns]].to_string(index=False)
 
 
-def generar_recap(tipo):
-    """tipo: 'ayer' o 'semanal'. Genera el informe escrito y lo guarda."""
-    hoy = datetime.now(A.UK).strftime('%Y-%m-%d')
-    dias = 1 if tipo == 'ayer' else 5
-    rp = resumen_periodo(dias); bh = base_historica(semanal=(tipo == 'semanal'))
+def _titulares_md(tit, n=12):
+    if tit is None or len(tit) == 0: return '(sin titulares archivados)'
+    return '\n'.join('- [' + f.strftime('%d/%m %H:%M') + ', ' + str(fu) + ', ' + str(to) + '] ' + str(ti)
+                     for f, fu, to, ti in zip(tit['fecha'], tit['fuente'], tit['tono'], tit['titulo'].head(n)))
+
+
+def texto_recap(tipo, rp, bh, corr, tit_por_inst, ag):
+    hoy = datetime.now(A.UK).strftime('%d/%m/%Y')
     periodo = 'la sesion de ayer' if tipo == 'ayer' else 'la ultima semana (5 sesiones)'
-    prompt = f"""Eres el analista de mercados de un pequeno fondo. Hoy es {hoy} (hora de Londres).
-Escribe en espanol un recap de {periodo} para estos cinco instrumentos: oro (XAUUSD), Nasdaq 100, Dow Jones (US30), Brent y Bitcoin.
+    bloques = '\n\n'.join('### ' + k + '\n' + _titulares_md(v) for k, v in tit_por_inst.items())
+    return f"""Hoy es {hoy} (Londres). Hazme un recap de {periodo} para oro, Nasdaq 100, Dow Jones (US30), Brent y Bitcoin.
+Busca en la web lo que haga falta. Estructura: 1) resumen en 5 lineas, 2) macro, Fed y bancos centrales (dato real vs esperado),
+3) por instrumento: que paso, por que y que dicen los analistas (separa hechos de opiniones), 4) que movio a que (correlaciones),
+5) que vigilar {'hoy' if tipo == 'ayer' else 'la proxima semana'} con horas de Londres. Cita fuentes. No contradigas estos datos reales:
 
-Busca en la web las noticias de ese periodo. Estructura:
-1. **Resumen**: 4-5 lineas con lo esencial.
-2. **Macro, Fed y bancos centrales**: datos publicados (con cifra real y esperada), decisiones y mensajes de la Fed y otros bancos centrales, bonos y dolar.
-3. **Por instrumento**: que paso y por que, y que dicen los analistas (sesgo y niveles que mencionan). Distingue claramente hechos de opiniones.
-4. **Correlaciones**: que movio a que (dolar, rendimientos, petroleo, apetito por riesgo).
-5. **Que vigilar**: agenda de {'hoy' if tipo == 'ayer' else 'la proxima semana'} con horas de Londres e impacto esperado.
+PRECIOS
+{_tabla_md(rp, ['instrumento', 'desde', 'hasta', 'cambio_pct', 'maximo', 'minimo', 'rango_pct', 'rango_vs_normal'])}
 
-Usa estos DATOS REALES de precios como referencia y no los contradigas:
-{_tabla_md(rp, ['instrumento', 'desde', 'hasta', 'cambio_pct', 'maximo', 'minimo', 'rango_pct'])}
+CORRELACIONES (rendimientos horarios)
+{corr.to_string() if corr is not None and len(corr) else '(sin datos)'}
 
-Base historica (lo que paso despues de periodos parecidos; no es prediccion):
+BASE HISTORICA (que paso despues de periodos parecidos; no es prediccion)
 {_tabla_md(bh, ['instrumento', 'ultimo_periodo', 'casos_parecidos', 'siguiente_sube_pct', 'siguiente_cambio_medio_pct'])}
 
-Se concreto y breve. Cita las fuentes. No des recomendaciones de inversion personales."""
-    texto, fuentes, modelo = _llamar_claude(prompt, max_busquedas=10 if tipo == 'semanal' else 8)
-    res = dict(texto=texto, fuentes=fuentes, modelo=modelo, generado=datetime.now(A.UK).strftime('%Y-%m-%d %H:%M'))
-    json.dump(res, open(_ruta('recap_' + tipo, hoy), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    return res
+AGENDA DEL PERIODO (impacto alto y medio)
+{_tabla_md(ag, ['hora_uk', 'pais', 'evento', 'impacto', 'prevision', 'anterior'])}
+
+TITULARES ARCHIVADOS (con su tono)
+{bloques}
+"""
 
 
-def generar_analistas_plan(fichas, tabla):
-    hoy = datetime.now(A.UK).strftime('%Y-%m-%d')
+def texto_plan(tabla, fichas, tit_por_inst, ag):
+    hoy = datetime.now(A.UK).strftime('%d/%m/%Y')
     lineas = []
     for f in fichas:
-        lineas.append('- {} ({}): {} | precio {} | entrada en nodo {} | stop {} | objetivo {}'.format(
-            f['instrumento'], f['simbolo'], f['direccion'], round(f['precio'], f['dec']),
-            round(f['entrada'], f['dec']) if f.get('entrada') else '-', round(f['stop'], f['dec']) if f.get('stop') else '-',
-            round(f['objetivo'], f['dec']) if f.get('objetivo') else '-'))
-    resto = ', '.join(tabla.loc[~tabla['en_el_plan'], 'instrumento'])
-    prompt = f"""Eres el analista de mercados de un pequeno fondo. Hoy es {hoy} (hora de Londres).
-
-El plan cuantitativo de hoy (calculado con datos reales; estrategia: {ESTRATEGIA}) es:
+        d = f['dec']; r = lambda x: '-' if x is None else round(x, d)
+        lineas.append('- {} ({}): {} | precio {} | entrada en nodo {} | stop {} | objetivo {} | lotes {}'.format(
+            f['instrumento'], f['simbolo'], f['direccion'], r(f['precio']), r(f.get('entrada')), r(f.get('stop')),
+            r(f.get('objetivo')), f.get('lotes', '-')))
+    bloques = '\n\n'.join('### ' + k + '\n' + _titulares_md(v, 8) for k, v in tit_por_inst.items())
+    return f"""Hoy es {hoy} (Londres). Este es mi plan cuantitativo de hoy (estrategia: {ESTRATEGIA}):
 {chr(10).join(lineas) if lineas else '- Ningun instrumento con direccion clara hoy.'}
-Fuera del plan: {resto}.
 
-Busca en la web y escribe en espanol:
-1. **Agenda de hoy**: datos economicos y eventos (Fed, bancos centrales, subastas, resultados, geopolitica) con hora de Londres, impacto esperado y la cifra prevista.
-2. **Que dicen los analistas hoy** sobre cada instrumento del plan: sesgo, niveles que mencionan, argumentos. Separa hechos de opiniones y di si coinciden o contradicen la direccion del plan.
-3. **Riesgos del dia**: que podria invalidar el plan y en que horas conviene no abrir posiciones.
-4. **Una linea sobre cada instrumento fuera del plan**: si hay algo relevante hoy.
+Busca en la web y dime: 1) que dicen hoy los analistas de cada instrumento del plan (sesgo, niveles) y si coinciden o contradicen
+su direccion, 2) que eventos de hoy pueden invalidar el plan y a que horas no deberia abrir, 3) una linea sobre los instrumentos
+fuera del plan. Separa hechos de opiniones y cita fuentes.
 
-Se concreto y breve. Cita las fuentes. No des recomendaciones de inversion personales."""
-    texto, fuentes, modelo = _llamar_claude(prompt, max_busquedas=8)
-    res = dict(texto=texto, fuentes=fuentes, modelo=modelo, generado=datetime.now(A.UK).strftime('%Y-%m-%d %H:%M'))
-    json.dump(res, open(_ruta('plan_analistas', hoy), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    return res
+TABLA DE TENDENCIAS
+{_tabla_md(tabla, ['instrumento', 'd1', 'h1', 'direccion', 'fuerza', 'en_el_plan'])}
+
+AGENDA DE HOY
+{_tabla_md(ag, ['hora_uk', 'pais', 'evento', 'impacto', 'prevision', 'anterior'])}
+
+TITULARES DE LAS ULTIMAS HORAS (con su tono)
+{bloques}
+"""
