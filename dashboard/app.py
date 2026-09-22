@@ -8,6 +8,10 @@
 #              perfil de volumen, precio de compra y venta, tendencia del plan,
 #              squeeze, RSI, flujo de compradores/vendedores, rangos y setup
 #   Historial  todas las operaciones cerradas, con filtros y estadisticas
+#   Recap      ayer y semana: precios, correlaciones, base historica y un
+#              informe de noticias, Fed y analistas (Claude + busqueda web)
+#   Plan diario  que instrumentos, en que direccion, donde entrar, stop,
+#              objetivo, lotes para el 1%, rango esperado, razones y avisos
 #
 # Solo lectura: el dashboard no abre ni cierra operaciones.
 # Se actualiza solo cada pocos segundos.
@@ -25,6 +29,7 @@ import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analisis as A
+import informes as I
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
 
@@ -92,7 +97,7 @@ def cabecera():
 
 
 cabecera()
-tab_res, tab_merc, tab_hist = st.tabs(['Resumen', 'Mercados', 'Historial'])
+tab_res, tab_merc, tab_hist, tab_recap, tab_plan = st.tabs(['Resumen', 'Mercados', 'Historial', 'Recap', 'Plan diario'])
 
 # ================================================================
 # RESUMEN
@@ -281,3 +286,143 @@ with tab_hist:
     if len(bal):
         st.subheader('Depositos y retiros')
         st.dataframe(bal, hide_index=True, width='stretch')
+
+
+# ================================================================
+# RECAP Y PLAN DIARIO
+# ================================================================
+def mostrar_informe(res):
+    st.caption('Generado el ' + res['generado'] + ' (hora UK) con ' + res['modelo'] + '. Separa hechos de opiniones; revisa las fuentes.')
+    st.markdown(res['texto'])
+    if res.get('fuentes'):
+        with st.expander('Fuentes (' + str(len(res['fuentes'])) + ')'):
+            for f in res['fuentes']:
+                st.markdown('- [' + f['titulo'] + '](' + f['url'] + ')')
+
+
+def bloque_informe(tipo_archivo, etiqueta, generar):
+    hoy = datetime.now(A.UK).strftime('%Y-%m-%d')
+    guardado = I.informe_guardado(tipo_archivo, hoy)
+    if not I.hay_clave():
+        st.info('Para el informe de noticias y analistas, anade tu clave de la API de Claude en C:\\diversifica\\claves.py:  '
+                'ANTHROPIC_API_KEY = "sk-ant-..."  y reinicia el dashboard. Los datos de arriba funcionan sin ella.')
+        return
+    texto_boton = ('Actualizar ' if guardado else 'Generar ') + etiqueta
+    if st.button(texto_boton, key='btn_' + tipo_archivo):
+        with st.spinner('Buscando noticias y escribiendo el informe. Tarda uno o dos minutos...'):
+            try:
+                guardado = generar()
+            except Exception as e:
+                st.error('No se pudo generar: ' + str(e))
+    if guardado:
+        mostrar_informe(guardado)
+    else:
+        st.caption('Todavia no hay informe de hoy. Se genera solo cuando pulsas el boton y queda guardado todo el dia.')
+
+
+@st.cache_data(ttl=600, show_spinner='Calculando el recap...')
+def datos_recap(dias, horas, semanal):
+    return I.resumen_periodo(dias), I.correlaciones(horas), I.base_historica(semanal)
+
+
+with tab_recap:
+    sub_ayer, sub_sem = st.tabs(['Recap ayer', 'Recap semanal'])
+    for pestana, tipo, dias, horas in [(sub_ayer, 'ayer', 1, 48), (sub_sem, 'semanal', 5, 120)]:
+        with pestana:
+            rp, corr, bh = datos_recap(dias, horas, tipo == 'semanal')
+            st.subheader('Precios: ' + ('la sesion de ayer' if tipo == 'ayer' else 'las ultimas 5 sesiones'))
+            if len(rp):
+                izq, der = st.columns([3, 2])
+                with izq:
+                    st.dataframe(rp.drop(columns=['simbolo']).style.map(color_pnl, subset=['cambio_pct']).format(precision=2),
+                                 hide_index=True, width='stretch', key='rp_' + tipo)
+                with der:
+                    fig = go.Figure(go.Bar(x=rp['instrumento'], y=rp['cambio_pct'], text=rp['cambio_pct'].map('{:+.2f}%'.format),
+                                           marker_color=['#16a34a' if v >= 0 else '#dc2626' for v in rp['cambio_pct']]))
+                    fig.update_layout(height=280, margin=dict(l=10, r=10, t=10, b=10), template='plotly_dark', yaxis_title='%')
+                    st.plotly_chart(fig, width='stretch', key='cambios_' + tipo)
+                st.caption('rango_vs_normal: 1.0 es un rango tipico; por encima de 1.5, un periodo muy movido.')
+            izq, der = st.columns(2)
+            with izq:
+                st.subheader('Correlaciones')
+                if len(corr):
+                    fig = go.Figure(go.Heatmap(z=corr.values, x=corr.columns, y=corr.index, zmin=-1, zmax=1,
+                                               colorscale='RdBu', text=corr.values, texttemplate='%{text:.2f}'))
+                    fig.update_layout(height=360, margin=dict(l=10, r=10, t=10, b=10), template='plotly_dark')
+                    st.plotly_chart(fig, width='stretch', key='corr_' + tipo)
+                    st.caption('Rendimientos horarios de las ultimas ' + str(horas) + ' horas. Cerca de +1: se mueven juntos; cerca de -1: al reves.')
+            with der:
+                st.subheader('Que paso historicamente despues')
+                if len(bh):
+                    st.dataframe(bh, hide_index=True, width='stretch', key='bh_' + tipo)
+                st.caption('Lo que hizo cada instrumento en el ' + ('dia' if tipo == 'ayer' else 'semana') +
+                           ' siguiente a otros periodos parecidos al ultimo. Es estadistica del pasado, no una prediccion.')
+            st.subheader('Noticias, Fed y analistas')
+            bloque_informe('recap_' + tipo, 'recap de ' + ('ayer' if tipo == 'ayer' else 'la semana'),
+                           lambda tipo=tipo: I.generar_recap(tipo))
+
+
+@st.cache_data(ttl=60, show_spinner='Calculando el plan...')
+def datos_plan(equity_redondeado):
+    return I.plan_diario(equity_redondeado)
+
+
+with tab_plan:
+    c = A.cuenta()
+    eq = round(c['equity'], 0) if c else 0
+    tabla, fichas = datos_plan(eq)
+    _dias = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo']
+    _hoy = datetime.now(A.UK)
+    st.subheader('Plan de hoy — ' + _dias[_hoy.weekday()] + ' ' + _hoy.strftime('%d/%m/%Y'))
+    st.caption('Estrategia: ' + I.ESTRATEGIA + ' Es la unica que supero la validacion en los backtests, con una ventaja '
+               'pequena y pendiente de confirmar en cuenta demo. Esto es analisis, no asesoramiento financiero.')
+    st.dataframe(tabla[['instrumento', 'simbolo', 'd1', 'h1', 'direccion', 'fuerza', 'en_el_plan']],
+                 hide_index=True, width='stretch', key='plan_tabla')
+    if not fichas:
+        st.warning('Hoy ningun instrumento tiene la tendencia diaria y la horaria de acuerdo. El plan es no operar.')
+    for f in fichas:
+        d = f['dec']
+        fmt = lambda x: '-' if x is None else '{:,.{d}f}'.format(x, d=d)
+        with st.container(border=True):
+            st.markdown('### ' + f['direccion'] + ' ' + f['instrumento'] + ' (' + f['simbolo'] + ')')
+            k = st.columns(6)
+            k[0].metric('Precio ahora', fmt(f['precio']))
+            k[1].metric('Entrada (nodo)', fmt(f.get('entrada')),
+                        (fmt(f['distancia_entrada']) + ' desde el precio') if f.get('distancia_entrada') is not None else None,
+                        delta_color='off')
+            k[2].metric('Stop', fmt(f.get('stop')))
+            k[3].metric('Objetivo (1:1)', fmt(f.get('objetivo')))
+            k[4].metric('Lotes (1%)', f.get('lotes', '-'))
+            k[5].metric('Riesgo', usd(f.get('riesgo_usd'), signo=False))
+            rg = f['rango']
+            if rg:
+                st.markdown('**Rango esperado hoy** (desde la apertura ' + fmt(rg['apertura']) + '):  '
+                            'normal ' + fmt(rg['normal_min']) + ' a ' + fmt(rg['normal_max']) +
+                            ' · amplio ' + fmt(rg['amplio_min']) + ' a ' + fmt(rg['amplio_max']) +
+                            ' · hoy de momento ' + fmt(rg['hoy_min']) + ' a ' + fmt(rg['hoy_max']))
+            izq, der = st.columns(2)
+            with izq:
+                st.markdown('**Por que**')
+                for r in f['razones']:
+                    st.markdown('- ' + r)
+            with der:
+                st.markdown('**Cuidado**')
+                if f['avisos']:
+                    for a in f['avisos']:
+                        st.warning(a)
+                else:
+                    st.caption('Sin avisos.')
+            z1, z2 = st.columns(2)
+            if len(f['zona']):
+                z1.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (4 horas)')
+                z1.dataframe(f['zona'][['nivel', 'neto', 'fuerza', 'distancia']], hide_index=True, width='stretch',
+                             key='z4_' + f['simbolo'])
+            if len(f['zona24']):
+                z2.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (24 horas)')
+                z2.dataframe(f['zona24'][['nivel', 'neto', 'fuerza', 'distancia']], hide_index=True, width='stretch',
+                             key='z24_' + f['simbolo'])
+    st.subheader('Reglas para reducir el riesgo')
+    for r in I.REGLAS_RIESGO:
+        st.markdown('- ' + r)
+    st.subheader('Agenda y analistas de hoy')
+    bloque_informe('plan_analistas', 'agenda y opinion de analistas', lambda: I.generar_analistas_plan(fichas, tabla))

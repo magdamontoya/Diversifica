@@ -14,3 +14,4 @@ plan_hoy.json
 # python
 __pycache__/
 *.pyc
+informes/
