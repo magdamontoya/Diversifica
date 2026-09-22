@@ -441,81 +441,95 @@ with tab_recap:
 # ================================================================
 # PLAN DIARIO
 # ================================================================
-@st.cache_data(ttl=60, show_spinner='Calculando el plan...')
+@st.cache_data(ttl=25, show_spinner=False)
 def datos_plan(equity_redondeado):
     return I.plan_diario(equity_redondeado)
 
 
 with tab_plan:
-    c = A.cuenta()
-    eq = round(c['equity'], 0) if c else 0
-    tabla, fichas = datos_plan(eq)
-    _dias = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo']
-    _hoy = datetime.now(A.UK)
-    st.subheader('Plan de hoy — ' + _dias[_hoy.weekday()] + ' ' + _hoy.strftime('%d/%m/%Y'))
-    st.caption('Estrategia: ' + I.ESTRATEGIA + ' Es la unica que supero la validacion en los backtests, con una ventaja '
-               'pequena y pendiente de confirmar en cuenta demo. Esto es analisis, no asesoramiento financiero.')
-    avisos_eventos()
-    st.dataframe(tabla[['instrumento', 'simbolo', 'd1', 'h1', 'direccion', 'fuerza', 'en_el_plan']],
-                 hide_index=True, width='stretch', key='plan_tabla')
-    if not fichas:
-        st.warning('Hoy ningun instrumento tiene la tendencia diaria y la horaria de acuerdo. El plan es no operar.')
-    tit_plan = {}
-    for f in fichas:
-        d = f['dec']
-        fmt = lambda x, d=d: '-' if x is None else '{:,.{d}f}'.format(x, d=d)
-        with st.container(border=True):
-            st.markdown('### ' + f['direccion'] + ' ' + f['instrumento'] + ' (' + f['simbolo'] + ')')
-            k = st.columns(6)
-            k[0].metric('Precio ahora', fmt(f['precio']))
-            k[1].metric('Entrada (nodo)', fmt(f.get('entrada')),
-                        (fmt(f['distancia_entrada']) + ' desde el precio') if f.get('distancia_entrada') is not None else None,
-                        delta_color='off')
-            k[2].metric('Stop', fmt(f.get('stop')))
-            k[3].metric('Objetivo (1:1)', fmt(f.get('objetivo')))
-            k[4].metric('Lotes (1%)', f.get('lotes', '-'))
-            k[5].metric('Riesgo', usd(f.get('riesgo_usd'), signo=False))
-            rg = f['rango']
-            if rg:
-                st.markdown('**Rango esperado hoy** (desde la apertura ' + fmt(rg['apertura']) + '):  '
-                            'normal ' + fmt(rg['normal_min']) + ' a ' + fmt(rg['normal_max']) +
-                            ' · amplio ' + fmt(rg['amplio_min']) + ' a ' + fmt(rg['amplio_max']) +
-                            ' · hoy de momento ' + fmt(rg['hoy_min']) + ' a ' + fmt(rg['hoy_max']))
-            izq, der = st.columns(2)
-            with izq:
-                st.markdown('**Por que**')
-                for r in f['razones']:
-                    st.markdown('- ' + r)
-            with der:
-                st.markdown('**Cuidado**')
-                if f['avisos']:
-                    for a_ in f['avisos']:
-                        st.warning(a_)
-                else:
-                    st.caption('Sin avisos.')
-            z1, z2 = st.columns(2)
-            if len(f['zona']):
-                z1.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (4 horas)')
-                z1.dataframe(f['zona'][['nivel', 'neto', 'fuerza', 'distancia']], hide_index=True, width='stretch',
-                             key='z4_' + f['simbolo'])
-            if len(f['zona24']):
-                z2.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (24 horas)')
-                z2.dataframe(f['zona24'][['nivel', 'neto', 'fuerza', 'distancia']], hide_index=True, width='stretch',
-                             key='z24_' + f['simbolo'])
-            tn = N.titulares(12, f['simbolo'])
-            tit_plan[f['instrumento']] = tn
-            with st.expander('Noticias de las ultimas 12 horas (' + str(len(tn)) + ')'):
-                tabla_titulares(tn.head(20), 'tit_plan_' + f['simbolo'])
-    tit_plan['Macro / Fed'] = N.titulares(12, 'MACRO')
-    st.subheader('Reglas para reducir el riesgo')
-    for r in I.REGLAS_RIESGO:
-        st.markdown('- ' + r)
-    hoy0 = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
-    ag_hoy = N.agenda(hoy0, hoy0 + timedelta(days=1))
-    st.subheader('Agenda de hoy')
-    if len(ag_hoy):
-        st.dataframe(ag_hoy.drop(columns=['fecha']), hide_index=True, width='stretch', key='ag_plan')
-    else:
-        st.caption('Sin eventos de impacto alto o medio hoy (o la agenda no se pudo descargar).')
-    st.subheader('Que dicen los analistas')
-    bloque_copiar(I.texto_plan(tabla, fichas, tit_plan, ag_hoy), 'copiar_plan')
+    @st.fragment(run_every=max(refresco, 30))
+    def pestana_plan():
+        c = A.cuenta()
+        eq = round(c['equity'], 0) if c else 0
+        tabla, fichas = datos_plan(eq)
+        _dias = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo']
+        _hoy = datetime.now(A.UK)
+        st.subheader('Plan de hoy — ' + _dias[_hoy.weekday()] + ' ' + _hoy.strftime('%d/%m/%Y'))
+        st.caption('Estrategia: ' + I.ESTRATEGIA + ' Es la unica que supero la validacion en los backtests, con una ventaja '
+                   'pequena y pendiente de confirmar en cuenta demo. Esto es analisis, no asesoramiento financiero.')
+        st.caption('Actualizado a las ' + datetime.now(A.UK).strftime('%H:%M:%S') + ' (hora UK). Se recalcula solo cada '
+                   + str(max(refresco, 30)) + ' segundos.')
+        avisos_eventos()
+        st.dataframe(tabla[['instrumento', 'simbolo', 'd1', 'h1', 'direccion', 'fuerza', 'en_el_plan']],
+                     hide_index=True, width='stretch', key='plan_tabla')
+        if not fichas:
+            st.warning('Hoy ningun instrumento tiene la tendencia diaria y la horaria de acuerdo. El plan es no operar.')
+        tit_plan = {}
+        for f in fichas:
+            d = f['dec']
+            fmt = lambda x, d=d: '-' if x is None else '{:,.{d}f}'.format(x, d=d)
+            with st.container(border=True):
+                st.markdown('### ' + f['direccion'] + ' ' + f['instrumento'] + ' (' + f['simbolo'] + ')')
+                pos = c['posiciones'] if c else pd.DataFrame()
+                if len(pos):
+                    for _, p_ in pos[pos['simbolo'] == f['simbolo']].iterrows():
+                        txt = ('Tu posicion: ' + p_['tipo'] + ' ' + str(p_['lotes']) + ' @ ' + fmt(p_['entrada']) +
+                               ' · ahora ' + fmt(p_['actual']) + ' · P&L ' + usd(p_['pnl']) +
+                               ' · TP ' + (fmt(p_['tp']) if p_['tp'] else 'ninguno') +
+                               ' · stop ' + (fmt(p_['sl']) if p_['sl'] else 'NINGUNO'))
+                        (st.info if p_['sl'] else st.warning)(txt)
+                k = st.columns(6)
+                k[0].metric('Precio ahora', fmt(f['precio']))
+                k[1].metric('Entrada (nodo)', fmt(f.get('entrada')),
+                            (fmt(f['distancia_entrada']) + ' desde el precio') if f.get('distancia_entrada') is not None else None,
+                            delta_color='off')
+                k[2].metric('Stop', fmt(f.get('stop')))
+                k[3].metric('Objetivo (1:1)', fmt(f.get('objetivo')))
+                k[4].metric('Lotes (1%)', f.get('lotes', '-'))
+                k[5].metric('Riesgo', usd(f.get('riesgo_usd'), signo=False))
+                rg = f['rango']
+                if rg:
+                    st.markdown('**Rango esperado hoy** (desde la apertura ' + fmt(rg['apertura']) + '):  '
+                                'normal ' + fmt(rg['normal_min']) + ' a ' + fmt(rg['normal_max']) +
+                                ' · amplio ' + fmt(rg['amplio_min']) + ' a ' + fmt(rg['amplio_max']) +
+                                ' · hoy de momento ' + fmt(rg['hoy_min']) + ' a ' + fmt(rg['hoy_max']))
+                izq, der = st.columns(2)
+                with izq:
+                    st.markdown('**Por que**')
+                    for r in f['razones']:
+                        st.markdown('- ' + r)
+                with der:
+                    st.markdown('**Cuidado**')
+                    if f['avisos']:
+                        for a_ in f['avisos']:
+                            st.warning(a_)
+                    else:
+                        st.caption('Sin avisos.')
+                z1, z2 = st.columns(2)
+                if len(f['zona']):
+                    z1.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (4 horas)')
+                    z1.dataframe(f['zona'][['nivel', 'neto', 'fuerza', 'distancia']], hide_index=True, width='stretch',
+                                 key='z4_' + f['simbolo'])
+                if len(f['zona24']):
+                    z2.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (24 horas)')
+                    z2.dataframe(f['zona24'][['nivel', 'neto', 'fuerza', 'distancia']], hide_index=True, width='stretch',
+                                 key='z24_' + f['simbolo'])
+                tn = N.titulares(12, f['simbolo'])
+                tit_plan[f['instrumento']] = tn
+                with st.expander('Noticias de las ultimas 12 horas (' + str(len(tn)) + ')'):
+                    tabla_titulares(tn.head(20), 'tit_plan_' + f['simbolo'])
+        tit_plan['Macro / Fed'] = N.titulares(12, 'MACRO')
+        st.subheader('Reglas para reducir el riesgo')
+        for r in I.REGLAS_RIESGO:
+            st.markdown('- ' + r)
+        hoy0 = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+        ag_hoy = N.agenda(hoy0, hoy0 + timedelta(days=1))
+        st.subheader('Agenda de hoy')
+        if len(ag_hoy):
+            st.dataframe(ag_hoy.drop(columns=['fecha']), hide_index=True, width='stretch', key='ag_plan')
+        else:
+            st.caption('Sin eventos de impacto alto o medio hoy (o la agenda no se pudo descargar).')
+        st.subheader('Que dicen los analistas')
+        bloque_copiar(I.texto_plan(tabla, fichas, tit_plan, ag_hoy), 'copiar_plan')
+
+    pestana_plan()
