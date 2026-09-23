@@ -25,7 +25,10 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 
+import MetaTrader5 as mt5
+
 import analisis as A
+import niveles as NV
 
 CARPETA = os.environ.get('DIVERSIFICA_INFORMES', 'C:/diversifica/informes')
 ARCHIVO = os.path.join(CARPETA, 'alertas.csv')
@@ -36,7 +39,56 @@ def _atr(d, n=14):
     return A.true_range(d).rolling(n).mean()
 
 
-def escanear(agenda_proxima=None):
+def plan_operacion(sim, an, direccion, entrada, atr5, equity, riesgo=0.01, margen_min=10.0):
+    """Entrada, stop, objetivo, lotes al 1%, ganancia, perdida, coste del spread y obstaculos."""
+    if atr5 is None or not np.isfinite(entrada) or equity <= 0:
+        return {}
+    compra = direccion == 'COMPRA'
+    spread = an['tick']['spread']
+    with A.LOCK:
+        inf = mt5.symbol_info(sim)
+        m_lote = mt5.order_calc_margin(mt5.ORDER_TYPE_BUY if compra else mt5.ORDER_TYPE_SELL, sim, 1.0, entrada) or 0
+    vp = (inf.trade_tick_value / inf.trade_tick_size) if (inf and inf.trade_tick_size) else 1.0
+    dist = 1.5 * atr5 + spread
+    stop = entrada - dist if compra else entrada + dist
+    # objetivo: el siguiente nodo contrario; si queda muy cerca, 1:1
+    objetivo, tipo_obj = None, '1:1'
+    cand = []
+    for pf in (an.get('perfil_m5'), an.get('perfil_m15')):
+        if pf is None or len(pf) == 0: continue
+        v = pf[(pf['fuerza'] >= 50) & ((pf['neto'] < 0) if compra else (pf['neto'] > 0))]
+        v = v[v['nivel'] > entrada + 0.2 * atr5] if compra else v[v['nivel'] < entrada - 0.2 * atr5]
+        if len(v): cand.append(float(v['nivel'].min() if compra else v['nivel'].max()))
+    if cand:
+        obj = min(cand) if compra else max(cand)
+        if abs(obj - entrada) >= 0.8 * dist:
+            objetivo, tipo_obj = obj, 'nodo contrario'
+    if objetivo is None:
+        objetivo = entrada + dist if compra else entrada - dist
+    lotes = equity * riesgo / (dist * vp)
+    if m_lote:
+        lotes = min(lotes, (equity / margen_min) / m_lote)          # margen minimo del 1000%
+    paso = inf.volume_step if inf else 0.01
+    lotes = np.floor(lotes / paso + 1e-9) * paso
+    if inf and lotes < inf.volume_min - 1e-9:
+        lotes = 0.0
+    recorrido = abs(objetivo - entrada)
+    ganancia = recorrido * vp * lotes
+    perdida = dist * vp * lotes
+    obst = []
+    for pf in (an.get('perfil_m5'),):
+        if pf is None or len(pf) == 0: continue
+        v = pf[(pf['fuerza'] >= 50) & ((pf['neto'] < 0) if compra else (pf['neto'] > 0))]
+        v = v[(v['nivel'] > entrada) & (v['nivel'] < objetivo)] if compra else v[(v['nivel'] < entrada) & (v['nivel'] > objetivo)]
+        obst = [round(float(x), an['dec']) for x in v['nivel']]
+    return dict(entrada=round(entrada, an['dec']), stop=round(stop, an['dec']), objetivo=round(objetivo, an['dec']),
+                tipo_objetivo=tipo_obj, lotes=round(float(lotes), 2), ganancia_usd=round(ganancia, 2),
+                perdida_usd=round(perdida, 2), rr=round(ganancia / perdida, 2) if perdida > 0 else None,
+                spread_pct_objetivo=round(spread / recorrido * 100, 1) if recorrido > 0 else None,
+                obstaculos=', '.join(str(x) for x in obst) if obst else 'ninguno')
+
+
+def escanear(agenda_proxima=None, equity=0.0, tasas=None):
     """Devuelve las alertas activas ahora mismo en los 5 instrumentos."""
     alertas = []
     ahora = datetime.now(A.UK).replace(tzinfo=None)
@@ -48,11 +100,25 @@ def escanear(agenda_proxima=None):
         atr5 = float(_atr(m5).iloc[-1]) if len(m5) > 20 else None
         plan = 1 if t['d1'] == t['h1'] == 'ALCISTA' else (-1 if t['d1'] == t['h1'] == 'BAJISTA' else 0)
 
-        def add(tipo, direccion, detalle, fuerza, validada=False):
-            alertas.append(dict(hora=ahora, simbolo=sim, instrumento=an['nombre'], tipo=tipo,
-                                direccion=direccion, detalle=detalle, fuerza=fuerza, precio=round(p, dec),
-                                validada=validada, plan=('COMPRA' if plan == 1 else 'VENTA' if plan == -1 else '-'),
-                                atr5=round(atr5, dec) if atr5 else None))
+        def add(tipo, direccion, detalle, fuerza, validada=False, nivel=None, soporte=None):
+            a = dict(hora=ahora, simbolo=sim, instrumento=an['nombre'], tipo=tipo,
+                     direccion=direccion, detalle=detalle, fuerza=fuerza, precio=round(p, dec),
+                     validada=validada, plan=('COMPRA' if plan == 1 else 'VENTA' if plan == -1 else '-'),
+                     atr5=round(atr5, dec) if atr5 else None, nivel=nivel)
+            if direccion in ('COMPRA', 'VENTA') and atr5:
+                entrada = nivel if (nivel is not None and tipo == 'Nodo de volumen') else p
+                a.update(plan_operacion(sim, an, direccion, entrada, atr5, equity))
+                if nivel is not None and tipo == 'Nodo de volumen':
+                    try:
+                        h = NV.historial_nivel(sim, nivel, soporte, atr5)
+                        fuentes, nconf = NV.confluencia(sim, an, nivel, atr5)
+                        th = NV.tasa_para(tasas, sim, fuerza, soporte)
+                        a.update(toques_24h=h['toques_24h'], toques_hoy=h['toques_hoy'], rebotes=h['rebotes'],
+                                 roturas=h['roturas'], confluencia=', '.join(fuentes), n_confluencias=nconf,
+                                 rebote_historico_pct=th, nota=NV.nota(fuerza, nconf, h, th))
+                    except Exception:
+                        pass
+            alertas.append(a)
 
         # 1. nodos de volumen
         if atr5:
@@ -65,7 +131,7 @@ def escanear(agenda_proxima=None):
                     add('Nodo de volumen', 'COMPRA' if dirn == 1 else 'VENTA',
                         'Precio pegado al nodo ' + nombre + ' de ' + str(round(n['nivel'], dec)) +
                         ' (fuerza ' + str(int(n['fuerza'])) + '%, neto ' + str(int(n['neto'])) + ')',
-                        int(n['fuerza']), validada=val)
+                        int(n['fuerza']), validada=val, nivel=float(n['nivel']), soporte=(dirn == 1))
         # 2. squeeze liberado
         s1, s5 = an['squeeze_m1'], an['squeeze_m5']
         if s5 and s5['punto'] == 'verde' and s5['barra'] in ('aqua', 'amarilla'):
@@ -113,7 +179,10 @@ def escanear(agenda_proxima=None):
                                     direccion='-', detalle=str(e['pais']) + ' ' + str(e['evento']) + ' (' + e['hora_uk'] + ')',
                                     fuerza=90, precio=None, validada=False, plan='-', atr5=None))
     d = pd.DataFrame(alertas)
-    return d.sort_values(['validada', 'fuerza'], ascending=False).reset_index(drop=True) if len(d) else d
+    if len(d) == 0: return d
+    if 'nota' not in d.columns: d['nota'] = np.nan
+    d['orden'] = d['nota'].fillna(d['fuerza'])
+    return d.sort_values(['validada', 'orden'], ascending=False).drop(columns=['orden']).reset_index(drop=True)
 
 
 # ================================================================

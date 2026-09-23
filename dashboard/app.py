@@ -38,6 +38,7 @@ import informes as I
 import noticias as N
 import oportunidades as O
 import riesgo as RG
+import niveles as NV
 import rendimiento as RD
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
@@ -544,6 +545,11 @@ with tab_plan:
 # ================================================================
 # OPORTUNIDADES
 # ================================================================
+@st.cache_data(ttl=86400, show_spinner='Midiendo cuantas veces aguantan los niveles (solo la primera vez del dia)...')
+def tasas_rebote():
+    return NV.tasa_rebote_todos(90)
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def revisar_alertas(_marca):
     O.revisar()
@@ -559,7 +565,8 @@ with tab_op:
             revisar_alertas(datetime.now(A.UK).strftime('%Y%m%d%H%M')[:-1])
         except Exception:
             pass
-        al = O.escanear(N.proximos_eventos(2))
+        c_ = A.cuenta()
+        al = O.escanear(N.proximos_eventos(2), equity=(c_['equity'] if c_ else 0.0), tasas=tasas_rebote())
         try:
             O.archivar(al)
         except Exception as e:
@@ -568,13 +575,41 @@ with tab_op:
         if len(al) == 0:
             st.info('Sin alertas en este momento.')
         else:
-            val = al[al['validada'] == True]
-            for _, a in val.iterrows():
-                st.success('VALIDADA · ' + a['instrumento'] + ' · ' + a['direccion'] + ' · ' + a['detalle'])
-            otras = al[al['validada'] != True]
-            if len(otras):
-                st.dataframe(otras[['instrumento', 'tipo', 'direccion', 'detalle', 'fuerza', 'precio', 'plan']],
-                             hide_index=True, width='stretch', key='alertas_otras')
+            for _, a in al.iterrows():
+                if a['direccion'] not in ('COMPRA', 'VENTA'):
+                    st.warning(a['instrumento'] + ' · ' + a['tipo'] + ' · ' + a['detalle']); continue
+                cab = ('VALIDADA · ' if a.get('validada') else '') + a['direccion'] + ' ' + a['instrumento'] + \
+                      ' · ' + a['tipo'] + (' · nota ' + str(int(a['nota'])) + '/100' if pd.notna(a.get('nota')) else '')
+                with st.expander(cab, expanded=bool(a.get('validada'))):
+                    st.markdown(('**Validada**: ' if a.get('validada') else '') + a['detalle'] +
+                                '  ·  plan del dia: ' + str(a['plan']))
+                    k = st.columns(7)
+                    k[0].metric('Entrada', a.get('entrada', '-'))
+                    k[1].metric('Stop', a.get('stop', '-'))
+                    k[2].metric('Objetivo', a.get('objetivo', '-'), str(a.get('tipo_objetivo', '')), delta_color='off')
+                    k[3].metric('Lotes (1%)', a.get('lotes', '-'))
+                    k[4].metric('Ganancia', usd(a.get('ganancia_usd')))
+                    k[5].metric('Perdida', usd(a.get('perdida_usd')))
+                    k[6].metric('Ratio', a.get('rr', '-'))
+                    sp = a.get('spread_pct_objetivo')
+                    if sp is not None and pd.notna(sp):
+                        (st.error if sp > 20 else st.caption)('El spread se lleva el ' + str(sp) + '% del objetivo' +
+                                                              (': no compensa' if sp > 20 else ''))
+                    if a.get('obstaculos') and a['obstaculos'] != 'ninguno':
+                        st.warning('Obstaculos antes del objetivo: ' + str(a['obstaculos']))
+                    if pd.notna(a.get('nota')):
+                        st.markdown('**Calidad del nivel** · nota ' + str(int(a['nota'])) + '/100  ·  confluencia (' +
+                                    str(int(a.get('n_confluencias', 0))) + '): ' + str(a.get('confluencia', '-')) +
+                                    '  ·  toques 24h: ' + str(a.get('toques_24h', '-')) + ' (hoy ' + str(a.get('toques_hoy', '-')) +
+                                    '), rebotes ' + str(a.get('rebotes', '-')) + ' / roturas ' + str(a.get('roturas', '-')) +
+                                    ('  ·  historico: rebota el ' + str(a['rebote_historico_pct']) + '% de las veces'
+                                     if pd.notna(a.get('rebote_historico_pct')) else ''))
+        tb = tasas_rebote()
+        if len(tb):
+            with st.expander('Fiabilidad de los niveles (ultimos 90 dias)'):
+                st.dataframe(tb, hide_index=True, width='stretch', key='tasas')
+                st.caption('De cada 100 veces que el precio toco un nodo de esa fuerza, cuantas rebotaron en la hora '
+                           'siguiente (subiendo o bajando al menos medio ATR) en vez de romperlo.')
         st.subheader('Marcador del monitor')
         marc, hist_al = O.marcador(30)
         if len(marc):
