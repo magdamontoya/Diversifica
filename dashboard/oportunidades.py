@@ -39,7 +39,29 @@ def _atr(d, n=14):
     return A.true_range(d).rolling(n).mean()
 
 
-def plan_operacion(sim, an, direccion, entrada, atr5, equity, riesgo=0.01, margen_min=10.0):
+def nota_v2(a, hora_uk):
+    """Nota 0-100 con lo que SI diferencio resultados en el backtest de alertas:
+    direccion del dia, coste del spread, relacion ganancia/riesgo, fuerza del nodo y franja horaria."""
+    n = 50.0
+    if a.get('direccion') and a.get('direccion') == a.get('plan'):
+        n += 15                                              # la pieza mas solida
+    sp = a.get('spread_pct_objetivo')
+    if sp is not None and np.isfinite(sp):
+        n -= min(25.0, float(sp))                            # el coste fue lo que mas pesó
+    fz = a.get('fuerza')
+    if fz is not None and np.isfinite(fz):
+        n += (min(float(fz), 100) - 50) / 50 * 10
+    rr = a.get('rr')
+    if rr is not None and np.isfinite(rr):
+        n += max(-15.0, min(15.0, (float(rr) - 1) * 10))
+    if 13 <= hora_uk < 19: n += 5                            # mejor franja del backtest
+    elif 19 <= hora_uk < 22: n -= 10                         # la peor
+    if (a.get('n_confluencias') or 0) >= 3: n += 5
+    if (a.get('toques_hoy') or 0) >= 4: n -= 5
+    return int(max(0, min(100, round(n))))
+
+
+def plan_operacion(sim, an, direccion, entrada, atr5, equity, riesgo=0.01, margen_min=10.0, limitada=True):
     """Entrada, stop, objetivo, lotes al 1%, ganancia, perdida, coste del spread y obstaculos."""
     if atr5 is None or not np.isfinite(entrada) or equity <= 0:
         return {}
@@ -82,6 +104,8 @@ def plan_operacion(sim, an, direccion, entrada, atr5, equity, riesgo=0.01, marge
         v = v[(v['nivel'] > entrada) & (v['nivel'] < objetivo)] if compra else v[(v['nivel'] < entrada) & (v['nivel'] > objetivo)]
         obst = [round(float(x), an['dec']) for x in v['nivel']]
     return dict(entrada=round(entrada, an['dec']), stop=round(stop, an['dec']), objetivo=round(objetivo, an['dec']),
+                tipo_entrada='orden limitada' if limitada else 'a mercado', validez_horas=3,
+                distancia_entrada=round(entrada - an['precio'], an['dec']),
                 tipo_objetivo=tipo_obj, lotes=round(float(lotes), 2), ganancia_usd=round(ganancia, 2),
                 perdida_usd=round(perdida, 2), rr=round(ganancia / perdida, 2) if perdida > 0 else None,
                 spread_pct_objetivo=round(spread / recorrido * 100, 1) if recorrido > 0 else None,
@@ -106,8 +130,12 @@ def escanear(agenda_proxima=None, equity=0.0, tasas=None):
                      validada=validada, plan=('COMPRA' if plan == 1 else 'VENTA' if plan == -1 else '-'),
                      atr5=round(atr5, dec) if atr5 else None, nivel=nivel)
             if direccion in ('COMPRA', 'VENTA') and atr5:
-                entrada = nivel if (nivel is not None and tipo == 'Nodo de volumen') else p
-                a.update(plan_operacion(sim, an, direccion, entrada, atr5, equity))
+                # siempre orden limitada: en el nodo si la alerta es de nodo, con un retroceso de 0.3 ATR si no
+                if nivel is not None and tipo == 'Nodo de volumen':
+                    entrada = nivel
+                else:
+                    entrada = p - 0.3 * atr5 if direccion == 'COMPRA' else p + 0.3 * atr5
+                a.update(plan_operacion(sim, an, direccion, entrada, atr5, equity, limitada=True))
                 if nivel is not None and tipo == 'Nodo de volumen':
                     try:
                         h = NV.historial_nivel(sim, nivel, soporte, atr5)
@@ -118,6 +146,7 @@ def escanear(agenda_proxima=None, equity=0.0, tasas=None):
                                  rebote_historico_pct=th, nota=NV.nota(fuerza, nconf, h, th))
                     except Exception:
                         pass
+                a['nota'] = nota_v2(a, ahora.hour + ahora.minute / 60)
             alertas.append(a)
 
         # 1. nodos de volumen

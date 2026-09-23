@@ -39,6 +39,7 @@ import noticias as N
 import oportunidades as O
 import riesgo as RG
 import niveles as NV
+import contexto as CX
 import rendimiento as RD
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
@@ -571,6 +572,15 @@ with tab_op:
             O.archivar(al)
         except Exception as e:
             st.caption('No se pudo archivar la alerta: ' + str(e)[:60])
+        st.subheader('Situacion de los 5 instrumentos')
+        try:
+            sit = CX.situacion()
+            if len(sit):
+                st.dataframe(sit, hide_index=True, width='stretch', key='situacion')
+                st.caption('Ordenados por cercania al nodo a favor del plan. dist_nodo_atr por debajo de 0.3 es cuando '
+                           'salta la alerta. volumen_rel y spread_vs_normal comparan con lo habitual de esta hora.')
+        except Exception as e:
+            st.caption('No se pudo calcular la situacion: ' + str(e)[:80])
         st.subheader('Alertas ahora — ' + datetime.now(A.UK).strftime('%H:%M:%S'))
         if len(al) == 0:
             st.info('Sin alertas en este momento.')
@@ -584,7 +594,9 @@ with tab_op:
                     st.markdown(('**Validada**: ' if a.get('validada') else '') + a['detalle'] +
                                 '  ·  plan del dia: ' + str(a['plan']))
                     k = st.columns(7)
-                    k[0].metric('Entrada', a.get('entrada', '-'))
+                    k[0].metric('Entrada (' + str(a.get('tipo_entrada', '-')) + ')', a.get('entrada', '-'),
+                                (str(a.get('distancia_entrada')) + ' desde el precio') if a.get('distancia_entrada') is not None else None,
+                                delta_color='off')
                     k[1].metric('Stop', a.get('stop', '-'))
                     k[2].metric('Objetivo', a.get('objetivo', '-'), str(a.get('tipo_objetivo', '')), delta_color='off')
                     k[3].metric('Lotes (1%)', a.get('lotes', '-'))
@@ -595,11 +607,39 @@ with tab_op:
                     if sp is not None and pd.notna(sp):
                         (st.error if sp > 20 else st.caption)('El spread se lleva el ' + str(sp) + '% del objetivo' +
                                                               (': no compensa' if sp > 20 else ''))
+                    st.caption('Orden limitada valida ' + str(a.get('validez_horas', 3)) + ' horas: se entra solo si el '
+                               'precio llega al nivel. Entrar a mercado cuesta el spread, y en el backtest ese coste se '
+                               'comia toda la ventaja.')
                     if a.get('obstaculos') and a['obstaculos'] != 'ninguno':
                         st.warning('Obstaculos antes del objetivo: ' + str(a['obstaculos']))
-                    if pd.notna(a.get('nota')):
+                    with st.expander('Contexto: ticks, volumen y noticias de ' + a['instrumento']):
+                        try:
+                            tk = CX.analisis_ticks(a['simbolo'])
+                            if tk:
+                                st.markdown('**Ticks** · actividad ' + str(tk['actividad']) + 'x lo normal de las ultimas 2 horas'
+                                            ' · delta acumulado ' + str(tk['delta_acumulado']))
+                                st.dataframe(tk['tabla'].style.map(color_pnl, subset=['neto']), hide_index=True,
+                                             width='stretch', key='tk_' + a['simbolo'] + str(a['tipo'])[:6])
+                            pt = CX.perfil_ticks(a['simbolo'])
+                            if len(pt):
+                                st.markdown('**Volumen por precio (ticks de la ultima hora)**')
+                                st.dataframe(pt.head(10).style.map(color_pnl, subset=['neto']), hide_index=True,
+                                             width='stretch', key='pt_' + a['simbolo'] + str(a['tipo'])[:6])
+                            vr = CX.volumen_relativo(a['simbolo'])
+                            if vr:
+                                st.markdown('**Volumen** · ahora ' + str(vr['volumen_actual']) + ' frente a ' +
+                                            str(vr['volumen_tipico']) + ' habitual a esta hora (' + str(vr['relativo']) + 'x)')
+                            tn = CX.tono_noticias(a['simbolo'])
+                            if tn and tn['titulares']:
+                                st.markdown('**Noticias 12h** · ' + str(tn['positivos']) + ' positivas, ' +
+                                            str(tn['negativos']) + ' negativas (balance ' + str(tn['balance']) + ')')
+                                for _, n_ in tn['ultimos'].iterrows():
+                                    st.markdown('- ' + n_['fecha'].strftime('%H:%M') + ' · [' + n_['titulo'] + '](' + n_['enlace'] + ')')
+                        except Exception as e:
+                            st.caption('Contexto no disponible: ' + str(e)[:80])
+                    if pd.notna(a.get('n_confluencias')):
                         st.markdown('**Calidad del nivel** · nota ' + str(int(a['nota'])) + '/100  ·  confluencia (' +
-                                    str(int(a.get('n_confluencias', 0))) + '): ' + str(a.get('confluencia', '-')) +
+                                    str(int(a['n_confluencias'])) + '): ' + str(a.get('confluencia', '-')) +
                                     '  ·  toques 24h: ' + str(a.get('toques_24h', '-')) + ' (hoy ' + str(a.get('toques_hoy', '-')) +
                                     '), rebotes ' + str(a.get('rebotes', '-')) + ' / roturas ' + str(a.get('roturas', '-')) +
                                     ('  ·  historico: rebota el ' + str(a['rebote_historico_pct']) + '% de las veces'
