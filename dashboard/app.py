@@ -659,13 +659,21 @@ with tab_rend:
         st.info('Hacen falta al menos unos dias de operaciones desde ' + str(desde) + ' para calcular las metricas.')
     else:
         st.subheader('Metricas')
+        falta = lambda v, f: (f.format(v) if v is not None else 'faltan dias')
+        if not met.get('suficientes'):
+            st.info('Con ' + str(met['dias']) + ' dias de historial no se puede anualizar nada: el Sharpe, el Sortino, '
+                    'el Calmar y el retorno anualizado aparecen cuando haya al menos ' + str(met['min_dias']) +
+                    ' dias. Lo que si es fiable ya: el retorno del periodo, la maxima caida y el reparto de dias.')
+        if len(bal):
+            st.caption('En este periodo hubo ' + str(len(bal)) + ' movimiento(s) de dinero por ' +
+                       usd(float(bal['importe'].sum())) + ' USD. Estan descontados: no cuentan como rentabilidad.')
         k = st.columns(6)
         k[0].metric('Retorno del periodo', '{:+.2f}%'.format(met['retorno_total_pct']))
-        k[1].metric('Anualizado', '{:+.2f}%'.format(met['retorno_anualizado_pct']))
+        k[1].metric('Anualizado', falta(met['retorno_anualizado_pct'], '{:+.2f}%'))
         k[2].metric('Volatilidad anual', '{:.2f}%'.format(met['volatilidad_anual_pct']))
-        k[3].metric('Sharpe', met['sharpe'] if met['sharpe'] else '-')
-        k[4].metric('Sortino', met['sortino'] if met['sortino'] else '-')
-        k[5].metric('Calmar', met['calmar'] if met['calmar'] else '-')
+        k[3].metric('Sharpe', falta(met['sharpe'], '{}'))
+        k[4].metric('Sortino', falta(met['sortino'], '{}'))
+        k[5].metric('Calmar', falta(met['calmar'], '{}'))
         k = st.columns(6)
         k[0].metric('Maxima caida', '{:.2f}%'.format(met['max_drawdown_pct']))
         k[1].metric('Dias bajo el agua', str(met['dias_bajo_el_agua']) + ' de ' + str(met['dias']))

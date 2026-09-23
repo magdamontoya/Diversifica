@@ -24,6 +24,9 @@ REGLAS = dict(riesgo_max_pct=1.0, max_posiciones=1, max_instrumentos_dia=2,
 # ================================================================
 # CURVA Y METRICAS
 # ================================================================
+MIN_DIAS_RATIOS = 60          # por debajo de esto, anualizar no significa nada
+
+
 def curva_diaria(mov, balance, equity_actual=None):
     """Balance al cierre de cada dia y rentabilidad diaria sin contar depositos."""
     if len(mov) == 0:
@@ -36,8 +39,10 @@ def curva_diaria(mov, balance, equity_actual=None):
         b = balance.copy(); b['dia'] = pd.to_datetime(b['t']).dt.normalize()
         d = b.groupby('dia')['importe'].sum()
         dep = dep.add(d, fill_value=0).reindex(fin.index).fillna(0)
-    prev = fin.shift(1)
-    ret = (fin - prev - dep) / prev.replace(0, np.nan)
+    base = float(mov['balance_inicial'].iloc[0]) if 'balance_inicial' in mov.columns else float(fin.iloc[0])
+    prev = fin.shift(1).fillna(base)
+    ret = (fin - prev - dep) / prev.replace(0, np.nan)      # rentabilidad sin contar depositos
+    ret = ret.replace([np.inf, -np.inf], np.nan)
     c = pd.DataFrame(dict(balance=fin, deposito=dep, retorno=ret.fillna(0)))
     if equity_actual is not None and len(c):
         c.iloc[-1, c.columns.get_loc('balance')] = equity_actual
@@ -53,18 +58,22 @@ def metricas(curva):
     dd = (bal - pico) / pico
     bajo_agua = int((dd < -0.001).sum())
     dias = len(r)
-    total = bal[-1] / bal[0] - 1 if bal[0] else 0
-    anual = (1 + total) ** (252 / dias) - 1 if dias > 5 and bal[0] else 0
+    total = float(np.prod(1 + r) - 1)                      # encadenando las rentabilidades diarias
     vol = r.std() * np.sqrt(252)
     neg = r[r < 0]
-    sortino = (r.mean() * 252) / (neg.std() * np.sqrt(252)) if len(neg) > 2 and neg.std() > 0 else None
     maxdd = float(dd.min())
-    return dict(dias=dias, retorno_total_pct=round(total * 100, 2), retorno_anualizado_pct=round(anual * 100, 2),
+    largo = dias >= MIN_DIAS_RATIOS                        # con menos dias, anualizar no dice nada
+    anual = (1 + total) ** (252 / dias) - 1 if largo else None
+    sharpe = (r.mean() * 252) / vol if (largo and vol > 0) else None
+    sortino = (r.mean() * 252) / (neg.std() * np.sqrt(252)) if (largo and len(neg) > 2 and neg.std() > 0) else None
+    return dict(dias=dias, suficientes=largo, min_dias=MIN_DIAS_RATIOS,
+                retorno_total_pct=round(total * 100, 2),
+                retorno_anualizado_pct=round(anual * 100, 2) if anual is not None else None,
                 volatilidad_anual_pct=round(vol * 100, 2),
-                sharpe=round((r.mean() * 252) / vol, 2) if vol > 0 else None,
-                sortino=round(sortino, 2) if sortino else None,
+                sharpe=round(sharpe, 2) if sharpe is not None else None,
+                sortino=round(sortino, 2) if sortino is not None else None,
                 max_drawdown_pct=round(maxdd * 100, 2),
-                calmar=round(anual / abs(maxdd), 2) if maxdd < 0 else None,
+                calmar=round(anual / abs(maxdd), 2) if (anual is not None and maxdd < 0) else None,
                 dias_bajo_el_agua=bajo_agua,
                 mejor_dia_pct=round(float(r.max()) * 100, 2), peor_dia_pct=round(float(r.min()) * 100, 2),
                 dias_positivos_pct=round(float((r > 0).mean()) * 100, 1))
@@ -193,7 +202,7 @@ Periodo: {ini} a {fin}
 
 RESUMEN
   Retorno del periodo      {met.get('retorno_total_pct')} %
-  Retorno anualizado       {met.get('retorno_anualizado_pct')} %
+  Retorno anualizado       {met.get('retorno_anualizado_pct') if met.get('suficientes') else 'faltan dias'}
   Volatilidad anualizada   {met.get('volatilidad_anual_pct')} %
   Sharpe                   {met.get('sharpe')}
   Sortino                  {met.get('sortino')}

@@ -290,7 +290,12 @@ def historial(desde):
     mov = pd.concat([balance.rename(columns={'importe': 'cambio'})[['t', 'cambio']],
                      trades[trades['entry'].isin([1, 2, 3])][['t', 'neto']].rename(columns={'neto': 'cambio'})])
     mov = mov.sort_values('t')
-    mov['balance'] = mov['cambio'].cumsum()
+    # el balance real: se parte del saldo de hoy y se resta lo que paso desde entonces
+    with LOCK:
+        info = mt5.account_info()
+    base = (info.balance - float(mov['cambio'].sum())) if info else 0.0
+    mov['balance'] = base + mov['cambio'].cumsum()
+    mov['balance_inicial'] = base
     return balance, ops, mov
 
 
