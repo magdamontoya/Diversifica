@@ -277,7 +277,11 @@ def historial(desde):
         ent = g[g['entry'] == 0]; sal = g[g['entry'].isin([1, 2, 3])]
         if len(sal) == 0: continue
         a = ent.iloc[0] if len(ent) else g.iloc[0]; c = sal.iloc[-1]
-        filas.append(dict(abierta=a['t'], cerrada=c['t'], simbolo=a['symbol'],
+        com = str(c.get('comment', '')).lower()
+        cierre = 'stop' if '[sl' in com else ('objetivo' if '[tp' in com else 'manual')
+        filas.append(dict(abierta=a['t'], cerrada=c['t'], simbolo=a['symbol'], cierre=cierre,
+                          comision=round(float(g.get('commission', pd.Series([0])).sum()), 2),
+                          swap=round(float(g.get('swap', pd.Series([0])).sum()), 2),
                           tipo='COMPRA' if a['type'] == mt5.DEAL_TYPE_BUY else 'VENTA', lotes=a['volume'],
                           entrada=a['price'], salida=c['price'],
                           minutos=round((c['t'] - a['t']).total_seconds() / 60, 1),

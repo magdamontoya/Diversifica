@@ -14,6 +14,9 @@
 #              titulares y un texto listo para pegar en Claude
 #   Plan diario  que instrumentos, en que direccion, donde entrar, stop,
 #              objetivo, lotes para el 1%, rango esperado, razones y avisos
+#   Oportunidades  el monitor en pantalla, con marcador de aciertos propio
+#   Riesgo     exposicion efectiva, VaR, escenarios y distancia al margen
+#   Rendimiento  Sharpe, drawdown, atribucion, costes y cumplimiento
 #
 # Solo lectura: el dashboard no abre ni cierra operaciones.
 # Se actualiza solo cada pocos segundos.
@@ -33,6 +36,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analisis as A
 import informes as I
 import noticias as N
+import oportunidades as O
+import riesgo as RG
+import rendimiento as RD
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
 
@@ -100,8 +106,8 @@ def cabecera():
 
 
 cabecera()
-tab_res, tab_merc, tab_hist, tab_not, tab_recap, tab_plan = st.tabs(
-    ['Resumen', 'Mercados', 'Historial', 'Noticias', 'Recap', 'Plan diario'])
+(tab_res, tab_merc, tab_hist, tab_not, tab_recap, tab_plan, tab_op, tab_riesgo, tab_rend) = st.tabs(
+    ['Resumen', 'Mercados', 'Historial', 'Noticias', 'Recap', 'Plan diario', 'Oportunidades', 'Riesgo', 'Rendimiento'])
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -533,3 +539,183 @@ with tab_plan:
         bloque_copiar(I.texto_plan(tabla, fichas, tit_plan, ag_hoy), 'copiar_plan')
 
     pestana_plan()
+
+
+# ================================================================
+# OPORTUNIDADES
+# ================================================================
+@st.cache_data(ttl=300, show_spinner=False)
+def revisar_alertas(_marca):
+    O.revisar()
+    return True
+
+
+with tab_op:
+    @st.fragment(run_every=max(refresco, 30))
+    def pestana_oportunidades():
+        st.caption('Escaneo de los 5 instrumentos. Las marcadas como VALIDADAS cumplen lo unico que supero los '
+                   'backtests: nodo de volumen a favor de la direccion del dia.')
+        try:
+            revisar_alertas(datetime.now(A.UK).strftime('%Y%m%d%H%M')[:-1])
+        except Exception:
+            pass
+        al = O.escanear(N.proximos_eventos(2))
+        try:
+            O.archivar(al)
+        except Exception as e:
+            st.caption('No se pudo archivar la alerta: ' + str(e)[:60])
+        st.subheader('Alertas ahora — ' + datetime.now(A.UK).strftime('%H:%M:%S'))
+        if len(al) == 0:
+            st.info('Sin alertas en este momento.')
+        else:
+            val = al[al['validada'] == True]
+            for _, a in val.iterrows():
+                st.success('VALIDADA · ' + a['instrumento'] + ' · ' + a['direccion'] + ' · ' + a['detalle'])
+            otras = al[al['validada'] != True]
+            if len(otras):
+                st.dataframe(otras[['instrumento', 'tipo', 'direccion', 'detalle', 'fuerza', 'precio', 'plan']],
+                             hide_index=True, width='stretch', key='alertas_otras')
+        st.subheader('Marcador del monitor')
+        marc, hist_al = O.marcador(30)
+        if len(marc):
+            st.dataframe(marc, hide_index=True, width='stretch', key='marcador')
+            st.caption('Movimiento medio a favor de la alerta, medido en ATR de 5 minutos, 15 y 60 minutos despues. '
+                       'Por encima del 50% de aciertos y con movimiento medio positivo, la alerta aporta algo; '
+                       'por debajo, es ruido. Hacen falta varias semanas de alertas para que sea fiable.')
+        else:
+            st.caption('Todavia no hay alertas archivadas. El marcador se llena solo con el paso de los dias.')
+        if len(hist_al):
+            with st.expander('Historial de alertas (' + str(len(hist_al)) + ')'):
+                st.dataframe(hist_al, hide_index=True, width='stretch', key='hist_alertas')
+    pestana_oportunidades()
+
+
+# ================================================================
+# RIESGO
+# ================================================================
+with tab_riesgo:
+    @st.fragment(run_every=max(refresco, 30))
+    def pestana_riesgo():
+        c = A.cuenta()
+        if c is None:
+            st.warning('Sin datos de cuenta'); return
+        exp = RG.exposicion(c); eq = c['equity']
+        cart = RG.cartera(exp, eq); marg = RG.margen(c, exp)
+        for nivel, texto in RG.avisos(exp, cart, marg, eq):
+            {'rojo': st.error, 'ambar': st.warning, 'verde': st.success}[nivel](texto)
+        if len(exp) == 0:
+            st.info('Sin posiciones abiertas: no hay riesgo de mercado ahora mismo.'); return
+        st.subheader('Exposicion')
+        st.dataframe(exp.style.map(color_pnl, subset=['pnl']), hide_index=True, width='stretch', key='exp')
+        st.caption('exposicion_usd: el valor total que controlas. por_1pct: lo que ganas o pierdes si ese '
+                   'instrumento se mueve un 1%.')
+        if cart:
+            k = st.columns(6)
+            k[0].metric('Exposicion bruta', '{:,.0f}'.format(cart['exposicion_bruta']),
+                        str(cart['apalancamiento']) + 'x tu capital', delta_color='off')
+            k[1].metric('Volatilidad diaria', usd(cart['vol_dia_usd'], signo=False), str(cart['vol_dia_pct']) + '% de la cuenta',
+                        delta_color='off')
+            k[2].metric('VaR 95% (1 dia)', usd(cart['var95_historico']))
+            k[3].metric('VaR 99% (1 dia)', usd(cart['var99_historico']))
+            k[4].metric('Peor dia del ano', usd(cart['peor_dia_usd']), cart['peor_dia_fecha'], delta_color='off')
+            k[5].metric('Diversificacion', cart['diversificacion'],
+                        'cerca de 1 = una sola apuesta', delta_color='off')
+            st.caption('VaR 95%: en 19 de cada 20 dias normales no deberias perder mas que eso con estas posiciones. '
+                       'Calculado con el ultimo ano de movimientos diarios reales.')
+        if marg:
+            k = st.columns(4)
+            k[0].metric('Nivel de margen', ('{:,.0f}%'.format(marg['nivel']) if marg['nivel'] else 'sin uso'))
+            k[1].metric('Margen usado', usd(marg['margen_usado'], signo=False))
+            k[2].metric('Aviso de margen', ('{:.2f}% en contra'.format(marg['aviso_pct']) if marg['aviso_pct'] is not None else '-'),
+                        'nivel ' + str(marg['aviso_en']) + '%', delta_color='off')
+            k[3].metric('Cierre forzoso', ('{:.2f}% en contra'.format(marg['cierre_pct']) if marg['cierre_pct'] is not None else '-'),
+                        'nivel ' + str(marg['cierre_en']) + '%', delta_color='off')
+        st.subheader('Escenarios')
+        esc, peores = RG.escenarios(exp, eq)
+        if len(esc):
+            st.dataframe(esc, hide_index=True, width='stretch', key='escenarios')
+        if len(peores):
+            st.markdown('**Si se repitiera uno de los cinco peores dias del ultimo ano**')
+            st.dataframe(peores.style.map(color_pnl, subset=['pnl_usd']), hide_index=True, width='stretch', key='peores')
+        if cart and len(cart['correlaciones']) > 1:
+            st.subheader('Correlacion entre tus posiciones')
+            co = cart['correlaciones']
+            fig = go.Figure(go.Heatmap(z=co.values, x=co.columns, y=co.index, zmin=-1, zmax=1, colorscale='RdBu',
+                                       text=co.values, texttemplate='%{text:.2f}'))
+            fig.update_layout(height=300, margin=dict(l=10, r=10, t=10, b=10), template='plotly_dark')
+            st.plotly_chart(fig, width='stretch', key='corr_riesgo')
+    pestana_riesgo()
+
+
+# ================================================================
+# RENDIMIENTO
+# ================================================================
+with tab_rend:
+    c = A.cuenta()
+    bal, ops, mov = A.historial(datetime.combine(desde, datetime.min.time()))
+    curva = RD.curva_diaria(mov, bal, c['equity'] if c else None)
+    met = RD.metricas(curva)
+    if not met:
+        st.info('Hacen falta al menos unos dias de operaciones desde ' + str(desde) + ' para calcular las metricas.')
+    else:
+        st.subheader('Metricas')
+        k = st.columns(6)
+        k[0].metric('Retorno del periodo', '{:+.2f}%'.format(met['retorno_total_pct']))
+        k[1].metric('Anualizado', '{:+.2f}%'.format(met['retorno_anualizado_pct']))
+        k[2].metric('Volatilidad anual', '{:.2f}%'.format(met['volatilidad_anual_pct']))
+        k[3].metric('Sharpe', met['sharpe'] if met['sharpe'] else '-')
+        k[4].metric('Sortino', met['sortino'] if met['sortino'] else '-')
+        k[5].metric('Calmar', met['calmar'] if met['calmar'] else '-')
+        k = st.columns(6)
+        k[0].metric('Maxima caida', '{:.2f}%'.format(met['max_drawdown_pct']))
+        k[1].metric('Dias bajo el agua', str(met['dias_bajo_el_agua']) + ' de ' + str(met['dias']))
+        k[2].metric('Dias positivos', '{:.1f}%'.format(met['dias_positivos_pct']))
+        k[3].metric('Mejor dia', '{:+.2f}%'.format(met['mejor_dia_pct']))
+        k[4].metric('Peor dia', '{:+.2f}%'.format(met['peor_dia_pct']))
+        k[5].metric('Operaciones', len(ops))
+        st.caption('Sharpe: rentabilidad por unidad de riesgo; por encima de 1 es bueno, por encima de 2 es excelente. '
+                   'Calmar: rentabilidad anual dividida por la mayor caida. Son las cifras que mira un inversor antes '
+                   'que el retorno total.')
+        izq, der = st.columns([3, 2])
+        with izq:
+            bal_s = curva['balance']; pico = bal_s.cummax(); dd = (bal_s - pico) / pico * 100
+            fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.68, 0.32], vertical_spacing=0.04)
+            fig.add_trace(go.Scatter(x=bal_s.index, y=bal_s.values, mode='lines', name='Balance', line=dict(width=2)), row=1, col=1)
+            fig.add_trace(go.Scatter(x=dd.index, y=dd.values, fill='tozeroy', name='Caida %',
+                                     line=dict(width=1, color='#dc2626')), row=2, col=1)
+            fig.update_layout(height=420, margin=dict(l=10, r=10, t=10, b=10), template='plotly_dark', showlegend=False)
+            st.plotly_chart(fig, width='stretch', key='curva_rend')
+        with der:
+            men = RD.tabla_mensual(curva)
+            if len(men):
+                st.markdown('**Rentabilidad mensual**')
+                st.dataframe(men.style.map(color_pnl, subset=['retorno_pct']), hide_index=True, width='stretch', key='mensual')
+            cost = RD.costes(ops)
+            if cost:
+                st.markdown('**Costes**')
+                st.dataframe(pd.DataFrame([cost]).T.rename(columns={0: 'valor'}), width='stretch', key='costes')
+        st.subheader('De donde sale cada dolar')
+        at = RD.atribucion(ops)
+        sub = st.tabs(list(at.keys()))
+        for pest, (nombre, tab) in zip(sub, at.items()):
+            with pest:
+                if len(tab):
+                    st.dataframe(tab.style.map(color_pnl, subset=['pnl_total', 'pnl_medio']), hide_index=True,
+                                 width='stretch', key='at_' + nombre[:12])
+                    fig = go.Figure(go.Bar(x=tab.iloc[:, 0].astype(str), y=tab['pnl_total'],
+                                           marker_color=['#16a34a' if v >= 0 else '#dc2626' for v in tab['pnl_total']]))
+                    fig.update_layout(height=260, margin=dict(l=10, r=10, t=10, b=10), template='plotly_dark')
+                    st.plotly_chart(fig, width='stretch', key='atg_' + nombre[:12])
+        st.subheader('Cumplimiento de tus reglas')
+        marcadas, resumen_c = RD.cumplimiento(ops, curva)
+        if len(resumen_c):
+            st.dataframe(resumen_c, hide_index=True, width='stretch', key='cumpl_resumen')
+            no = marcadas[~marcadas['conforme']]
+            with st.expander('Operaciones que no siguieron las reglas (' + str(len(no)) + ')'):
+                st.dataframe(no[['abierta', 'simbolo', 'tipo', 'lotes', 'pnl', 'incumplimientos']],
+                             hide_index=True, width='stretch', key='cumpl_no')
+        st.subheader('Informe para un inversor')
+        texto = RD.informe_mensual(curva, ops, met, RD.costes(ops), resumen_c)
+        st.code(texto, language=None)
+        st.download_button('Descargar informe', texto.encode('utf-8'),
+                           'informe_' + datetime.now(A.UK).strftime('%Y%m') + '.txt', 'text/plain')
