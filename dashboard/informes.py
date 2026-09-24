@@ -266,9 +266,10 @@ def texto_plan(tabla, fichas, tit_por_inst, ag):
     return f"""Hoy es {hoy} (Londres). Este es mi plan cuantitativo de hoy (estrategia: {ESTRATEGIA}):
 {chr(10).join(lineas) if lineas else '- Ningun instrumento con direccion clara hoy.'}
 
-Busca en la web y dime: 1) que dicen hoy los analistas de cada instrumento del plan (sesgo, niveles) y si coinciden o contradicen
-su direccion, 2) que eventos de hoy pueden invalidar el plan y a que horas no deberia abrir, 3) una linea sobre los instrumentos
-fuera del plan. Separa hechos de opiniones y cita fuentes.
+Busca en la web y dime: 1) que dicen hoy los analistas de cada instrumento del plan (sesgo y niveles), y si coinciden o
+contradicen su direccion, 2) el RANGO que esperan los analistas para HOY y para ESTA SEMANA en cada uno, con soportes y
+resistencias concretos, 3) que eventos de hoy y de la semana pueden invalidar el plan, a que horas, y POR QUE afectan a cada
+instrumento, 4) una linea sobre los instrumentos fuera del plan. Separa hechos de opiniones y cita fuentes.
 
 TABLA DE TENDENCIAS
 {_tabla_md(tabla, ['instrumento', 'd1', 'h1', 'direccion', 'fuerza', 'en_el_plan'])}

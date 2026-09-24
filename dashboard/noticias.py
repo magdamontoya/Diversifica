@@ -186,13 +186,20 @@ def actualizar():
     return estado
 
 
+COLS = ['fecha', 'fuente', 'titulo', 'enlace', 'resumen', 'instrumentos', 'tono']
+
+
 def titulares(horas=24, instrumento=None, limite=None):
-    if not os.path.exists(ARCH_NOT): return pd.DataFrame()
-    d = pd.read_csv(ARCH_NOT, parse_dates=['fecha'])
+    if not os.path.exists(ARCH_NOT): return pd.DataFrame(columns=COLS)
+    try:
+        d = pd.read_csv(ARCH_NOT, parse_dates=['fecha'])
+    except Exception:
+        return pd.DataFrame(columns=COLS)
+    if 'fecha' not in d.columns or len(d) == 0: return pd.DataFrame(columns=COLS)
     d['instrumentos'] = d['instrumentos'].fillna('')
     d = d[d['fecha'] >= datetime.now(UK).replace(tzinfo=None) - timedelta(hours=horas)]
-    if instrumento:
-        d = d[d['instrumentos'].str.split(',').apply(lambda xs: instrumento in xs)]
+    if instrumento and len(d):
+        d = d[(',' + d['instrumentos'].astype(str) + ',').str.contains(',' + instrumento + ',', regex=False)]
     d = d.sort_values('fecha', ascending=False)
     return d.head(limite) if limite else d
 
@@ -201,7 +208,7 @@ def resumen_tono(horas=24):
     d = titulares(horas)
     filas = []
     for k, nombre in NOMBRES.items():
-        x = d[d['instrumentos'].str.split(',').apply(lambda xs: k in xs)] if len(d) else d
+        x = d[(',' + d['instrumentos'].astype(str) + ',').str.contains(',' + k + ',', regex=False)] if len(d) else d
         pos = int((x['tono'] == 'positivo').sum()) if len(x) else 0
         neg = int((x['tono'] == 'negativo').sum()) if len(x) else 0
         filas.append(dict(instrumento=nombre, titulares=len(x), positivos=pos, negativos=neg,
@@ -231,9 +238,16 @@ def actualizar_agenda():
     return len(datos) > 0
 
 
+COLS_AG = ['hora_uk', 'pais', 'evento', 'impacto', 'prevision', 'anterior', 'fecha']
+
+
 def agenda(desde, hasta, impacto=('High', 'Medium'), paises=('USD', 'EUR', 'GBP', 'JPY', 'CNY')):
-    if not os.path.exists(ARCH_CAL): return pd.DataFrame()
-    d = pd.read_csv(ARCH_CAL, parse_dates=['fecha'])
+    if not os.path.exists(ARCH_CAL): return pd.DataFrame(columns=COLS_AG)
+    try:
+        d = pd.read_csv(ARCH_CAL, parse_dates=['fecha'])
+    except Exception:
+        return pd.DataFrame(columns=COLS_AG)
+    if 'fecha' not in d.columns or len(d) == 0: return pd.DataFrame(columns=COLS_AG)
     d = d[(d['fecha'] >= desde) & (d['fecha'] < hasta)]
     if impacto: d = d[d['impacto'].isin(impacto)]
     if paises: d = d[d['pais'].isin(paises)]

@@ -40,6 +40,7 @@ import oportunidades as O
 import riesgo as RG
 import niveles as NV
 import contexto as CX
+import planes as PL
 import rendimiento as RD
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
@@ -204,9 +205,13 @@ def grafico(sim, an, posiciones):
                       row=1, col=2)
         fuertes = v[v['fuerza'] >= fuerza_min]
         for _, n in fuertes.iterrows():
-            col = 'rgba(22,163,74,{})' if n['neto'] > 0 else 'rgba(220,38,38,{})'
-            fig.add_hline(y=n['nivel'], line=dict(color=col.format(0.25 + 0.6 * n['fuerza'] / 100), width=1 + 2 * n['fuerza'] / 100),
-                          row=1, col=1)
+            compra_ = n['neto'] > 0
+            col = 'rgba(22,163,74,{})' if compra_ else 'rgba(220,38,38,{})'
+            etiqueta = ('COMPRA ' if compra_ else 'VENTA ') + str(round(n['nivel'], an['dec'])) + '  (' + str(int(n['fuerza'])) + '%)'
+            fig.add_hline(y=n['nivel'], line=dict(color=col.format(0.25 + 0.6 * n['fuerza'] / 100),
+                                                  width=1 + 2 * n['fuerza'] / 100),
+                          annotation_text=etiqueta, annotation_position='top left',
+                          annotation_font=dict(size=10, color='#16a34a' if compra_ else '#dc2626'), row=1, col=1)
         if poc is not None:
             fig.add_hline(y=poc, line=dict(color='orange', dash='dash', width=2), annotation_text='POC ' + str(poc),
                           annotation_position='top left', row=1, col=1)
@@ -470,6 +475,7 @@ with tab_plan:
         avisos_eventos()
         st.dataframe(tabla[['instrumento', 'simbolo', 'd1', 'h1', 'direccion', 'fuerza', 'en_el_plan']],
                      hide_index=True, width='stretch', key='plan_tabla')
+        hoy0_plan = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
         if not fichas:
             st.warning('Hoy ningun instrumento tiene la tendencia diaria y la horaria de acuerdo. El plan es no operar.')
         tit_plan = {}
@@ -501,9 +507,37 @@ with tab_plan:
                                 'normal ' + fmt(rg['normal_min']) + ' a ' + fmt(rg['normal_max']) +
                                 ' · amplio ' + fmt(rg['amplio_min']) + ' a ' + fmt(rg['amplio_max']) +
                                 ' · hoy de momento ' + fmt(rg['hoy_min']) + ' a ' + fmt(rg['hoy_max']))
+                m5_ = A.velas(f['simbolo'], 'M5', 60, cerradas=True)
+                atr5_ = float(A.true_range(m5_).rolling(14).mean().iloc[-1]) if len(m5_) > 20 else None
+                an_ = A.analisis_instrumento(f['simbolo'])
+                if atr5_ and an_:
+                    pls = PL.construir_planes(f['simbolo'], an_, eq, atr5_, an_['tick']['spread'])
+                    if pls:
+                        sub_pl = st.tabs([x['nombre'] for x in pls])
+                        for pest_, pl in zip(sub_pl, pls):
+                            with pest_:
+                                st.markdown(pl['idea'])
+                                if pl['entrada'] is not None:
+                                    kk = st.columns(7)
+                                    kk[0].metric('Entrada', fmt(pl['entrada']), fmt(pl['distancia']) + ' desde el precio',
+                                                 delta_color='off')
+                                    kk[1].metric('Stop', fmt(pl['stop']))
+                                    kk[2].metric('Objetivo', fmt(pl['objetivo']))
+                                    kk[3].metric('Lotes (1%)', pl['lotes'])
+                                    kk[4].metric('Maxima ganancia', usd(pl['max_ganancia']))
+                                    kk[5].metric('Maxima perdida', usd(-pl['max_perdida'] if pl['max_perdida'] else None))
+                                    kk[6].metric('Ratio', pl['ratio'])
+                                    st.markdown('**Se invalida en ' + fmt(pl['invalida']) + '** · margen usado ' +
+                                                usd(pl['margen'], signo=False) + ' · el spread se lleva el ' +
+                                                str(pl['spread_pct']) + '% del objetivo')
+                                    st.info('Si no sale como esperas: ' + str(pl['si_no_sale']))
                 izq, der = st.columns(2)
                 with izq:
-                    st.markdown('**Por que**')
+                    st.markdown('**Por que este instrumento (fundamentales)**')
+                    if an_:
+                        for r in PL.fundamentales(f['simbolo'], an_):
+                            st.markdown('- ' + r)
+                    st.markdown('**Lectura tecnica**')
                     for r in f['razones']:
                         st.markdown('- ' + r)
                 with der:
@@ -513,6 +547,21 @@ with tab_plan:
                             st.warning(a_)
                     else:
                         st.caption('Sin avisos.')
+                    rs = PL.rango_semanal(f['simbolo'])
+                    if rs:
+                        st.markdown('**Rango esperado de la semana** (desde la apertura ' + fmt(rs['apertura']) + '):  '
+                                    'normal ' + fmt(rs['normal_min']) + ' a ' + fmt(rs['normal_max']) +
+                                    ' · amplio ' + fmt(rs['amplio_min']) + ' a ' + fmt(rs['amplio_max']) +
+                                    ' · esta semana ' + fmt(rs['semana_min']) + ' a ' + fmt(rs['semana_max']))
+                    try:
+                        ev = PL.eventos_para(f['simbolo'], N.agenda(hoy0_plan, hoy0_plan + timedelta(days=7)))
+                    except Exception:
+                        ev = pd.DataFrame()
+                    if len(ev):
+                        st.markdown('**Eventos que pueden afectarlo, y por que**')
+                        st.dataframe(ev, hide_index=True, width='stretch', key='ev_' + f['simbolo'])
+                    else:
+                        st.caption('Sin eventos relevantes para este instrumento en la agenda de los proximos dias.')
                 z1, z2 = st.columns(2)
                 if len(f['zona']):
                     z1.markdown('Nodos de ' + ('compra' if f['direccion'] == 'COMPRA' else 'venta') + ' (4 horas)')
@@ -776,7 +825,9 @@ with tab_rend:
             cost = RD.costes(ops)
             if cost:
                 st.markdown('**Costes**')
-                st.dataframe(pd.DataFrame([cost]).T.rename(columns={0: 'valor'}), width='stretch', key='costes')
+                tc = pd.DataFrame([cost]).T.rename(columns={0: 'valor'})
+                tc['valor'] = tc['valor'].astype(str)
+                st.dataframe(tc, width='stretch', key='costes')
         st.subheader('De donde sale cada dolar')
         at = RD.atribucion(ops)
         sub = st.tabs(list(at.keys()))
