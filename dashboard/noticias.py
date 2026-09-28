@@ -36,8 +36,8 @@ FUENTES = [
     ('Yahoo Finance',       'https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC=F,NQ=F,YM=F,BZ=F,BTC-USD&region=US&lang=en-US', None),
     ('Investing Materias',  'https://www.investing.com/rss/news_11.rss', None),
     ('OilPrice',            'https://oilprice.com/rss/main', 'SpotBrent'),
-    ('CoinDesk',            'https://www.coindesk.com/arc/outboundfeeds/rss/', 'BTCUSD'),
-    ('Cointelegraph',       'https://cointelegraph.com/rss', 'BTCUSD'),
+    ('CoinDesk',            'https://www.coindesk.com/arc/outboundfeeds/rss/', 'BTCUSD,ETHUSD'),
+    ('Cointelegraph',       'https://cointelegraph.com/rss', 'BTCUSD,ETHUSD'),
     ('Reserva Federal',     'https://www.federalreserve.gov/feeds/press_all.xml', 'MACRO'),
 ]
 CALENDARIO_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
@@ -49,11 +49,14 @@ PALABRAS = {
     'US30':      ['dow', 'blue-chip', 'blue chip', 'wall street', 's&p 500', 'stock market'],
     'SpotBrent': ['oil', 'crude', 'brent', 'opec', 'wti', 'hormuz', 'pipeline', 'refiner', 'barrel'],
     'BTCUSD':    ['bitcoin', 'btc', 'crypto', 'digital asset', 'spot etf', 'stablecoin', 'saylor'],
+    'ETHUSD':    ['ethereum', ' ether ', ' eth ', 'vitalik', 'layer 2', 'layer-2', 'staking', 'smart contract',
+                  'defi', 'crypto'],
     'MACRO':     ['federal reserve', 'fomc', ' fed ', 'fed\'s', 'warsh', 'interest rate', 'rate hike', 'rate cut', 'inflation',
                   'cpi', 'pce', 'payroll', 'jobless', 'unemployment', 'treasury', 'yield', 'dollar', 'ecb', 'bank of japan',
                   'boj', 'bank of england', 'gdp', 'tariff'],
 }
-NOMBRES = {'XAUUSD': 'Oro', 'NAS100': 'Nasdaq', 'US30': 'Dow', 'SpotBrent': 'Brent', 'BTCUSD': 'Bitcoin', 'MACRO': 'Macro / Fed'}
+NOMBRES = {'XAUUSD': 'Oro', 'NAS100': 'Nasdaq', 'US30': 'Dow', 'SpotBrent': 'Brent', 'BTCUSD': 'Bitcoin',
+           'ETHUSD': 'Ethereum', 'MACRO': 'Macro / Fed'}
 
 LEX_POS = ['rise', 'rises', 'rally', 'rallies', 'gain', 'gains', 'surge', 'jump', 'record high', 'beat', 'strong', 'higher',
            'bullish', 'soar', 'climb', 'rebound', 'upbeat', 'optimism', 'inflow']
@@ -109,7 +112,9 @@ def _leer_fuente(fuente):
 def instrumentos_de(texto, defecto=None):
     t = ' ' + (texto or '').lower() + ' '
     s = [k for k, pals in PALABRAS.items() if any(p in t for p in pals)]
-    if isinstance(defecto, str) and defecto and defecto not in s: s.append(defecto)
+    for d in (defecto.split(',') if isinstance(defecto, str) else []):
+        d = d.strip()
+        if d and d not in s: s.append(d)
     return s
 
 

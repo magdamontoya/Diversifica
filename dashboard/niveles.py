@@ -17,7 +17,7 @@ import pandas as pd
 
 import analisis as A
 
-REDONDOS = {'XAUUSD': 10.0, 'NAS100': 100.0, 'US30': 100.0, 'SpotBrent': 1.0, 'BTCUSD': 1000.0}
+REDONDOS = {'XAUUSD': 10.0, 'NAS100': 100.0, 'US30': 100.0, 'SpotBrent': 1.0, 'BTCUSD': 1000.0, 'ETHUSD': 100.0}
 VENTANA_RESULTADO = 12          # velas M5 que se miran despues de un toque (1 hora)
 
 

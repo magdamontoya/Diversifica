@@ -37,6 +37,9 @@ MOTORES = {
     'SpotBrent': ['Oferta y geopolitica: OPEP, Ormuz, sanciones y ataques mueven el precio en minutos.',
                   'Inventarios semanales de EE. UU.: sorpresas grandes mueven el precio al instante.',
                   'Dolar y demanda global: un dolar fuerte suele pesar sobre el crudo.'],
+    'ETHUSD': ['Apetito por el riesgo: acompana a Bitcoin y a las bolsas en los dias de tension.',
+               'Flujos de los ETF y actividad de la red: staking, comisiones y uso de las aplicaciones.',
+               'Suele moverse mas que Bitcoin, al alza y a la baja: mismo motor, mayor amplitud.'],
     'BTCUSD': ['Apetito por el riesgo: se mueve con las bolsas en los dias de tension.',
                'Flujos de los ETF al contado: entradas y salidas marcan la tendencia de fondo.',
                'Rendimientos y liquidez: con tipos altos, los activos sin rendimiento sufren.'],
@@ -44,13 +47,13 @@ MOTORES = {
 
 # palabras de la agenda que afectan a cada instrumento, con el motivo
 EVENTOS = [
-    (['cpi', 'ppi', 'pce', 'inflation', 'price index'], ('XAUUSD', 'NAS100', 'US30', 'BTCUSD'),
+    (['cpi', 'ppi', 'pce', 'inflation', 'price index'], ('XAUUSD', 'NAS100', 'US30', 'BTCUSD', 'ETHUSD'),
      'La inflacion decide el rumbo de los tipos: mas inflacion, mas rendimientos y peor para bolsa y oro.'),
     (['pmi', 'ism', 'gdp', 'retail sales', 'durable', 'confidence'], ('NAS100', 'US30', 'XAUUSD'),
      'Mide la fuerza de la economia: un dato fuerte empuja los rendimientos al alza y presiona a la bolsa.'),
-    (['payroll', 'unemployment', 'jobless', 'claims', 'employment'], ('XAUUSD', 'NAS100', 'US30', 'BTCUSD'),
+    (['payroll', 'unemployment', 'jobless', 'claims', 'employment'], ('XAUUSD', 'NAS100', 'US30', 'BTCUSD', 'ETHUSD'),
      'El empleo condiciona a la Fed: fuerte significa mas subidas; debil, alivio para bolsa y oro.'),
-    (['fomc', 'fed', 'powell', 'warsh', 'interest rate', 'rate decision'], ('XAUUSD', 'NAS100', 'US30', 'BTCUSD'),
+    (['fomc', 'fed', 'powell', 'warsh', 'interest rate', 'rate decision'], ('XAUUSD', 'NAS100', 'US30', 'BTCUSD', 'ETHUSD'),
      'Habla quien decide los tipos: es el evento que mas mueve a todos a la vez.'),
     (['crude', 'oil', 'inventories', 'opec', 'rig count', 'gasoline'], ('SpotBrent',),
      'Oferta y existencias de crudo: el Brent reacciona de inmediato.'),
