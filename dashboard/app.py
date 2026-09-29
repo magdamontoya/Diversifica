@@ -42,6 +42,7 @@ import niveles as NV
 import contexto as CX
 import planes as PL
 import operativa as OP
+import calculadora as CAL
 import rendimiento as RD
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
@@ -111,9 +112,9 @@ def cabecera():
 
 cabecera()
 (tab_res, tab_merc, tab_hist, tab_not, tab_recap, tab_plan, tab_op, tab_riesgo, tab_rend,
- tab_mia) = st.tabs(
+ tab_mia, tab_calc) = st.tabs(
     ['Resumen', 'Mercados', 'Historial', 'Noticias', 'Recap', 'Plan diario', 'Oportunidades', 'Riesgo',
-     'Rendimiento', 'Mi operativa'])
+     'Rendimiento', 'Mi operativa', 'Calculadora'])
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -208,23 +209,111 @@ def grafico(sim, an, posiciones):
                       row=1, col=2)
         fuertes = v[v['fuerza'] >= fuerza_min]
         for _, n in fuertes.iterrows():
-            compra_ = n['neto'] > 0
-            col = 'rgba(22,163,74,{})' if compra_ else 'rgba(220,38,38,{})'
-            etiqueta = ('COMPRA ' if compra_ else 'VENTA ') + str(round(n['nivel'], an['dec'])) + '  (' + str(int(n['fuerza'])) + '%)'
+            total_ = float(n['compras'] + n['ventas']) or 1.0
+            sesgo = float(n['neto']) / total_          # -1 = solo ventas, +1 = solo compras
+            if abs(sesgo) < 0.15:                      # empate: ni compradores ni vendedores mandan
+                col, texto, c_txt = 'rgba(120,120,120,{})', 'NEUTRO ', '#8b8b8b'
+            elif sesgo > 0:
+                col, texto, c_txt = 'rgba(22,163,74,{})', 'COMPRA ', '#16a34a'
+            else:
+                col, texto, c_txt = 'rgba(220,38,38,{})', 'VENTA ', '#dc2626'
+            etiqueta = texto + str(round(n['nivel'], an['dec'])) + '  (' + str(int(n['fuerza'])) + '%, sesgo ' + \
+                       str(int(sesgo * 100)) + '%)'
             fig.add_hline(y=n['nivel'], line=dict(color=col.format(0.25 + 0.6 * n['fuerza'] / 100),
-                                                  width=1 + 2 * n['fuerza'] / 100),
+                                                  width=1 + 2 * n['fuerza'] / 100,
+                                                  dash='dot' if abs(sesgo) < 0.15 else 'solid'),
                           annotation_text=etiqueta, annotation_position='top left',
-                          annotation_font=dict(size=10, color='#16a34a' if compra_ else '#dc2626'), row=1, col=1)
+                          annotation_font=dict(size=10, color=c_txt), row=1, col=1)
         if poc is not None:
             fig.add_hline(y=poc, line=dict(color='orange', dash='dash', width=2), annotation_text='POC ' + str(poc),
                           annotation_position='top left', row=1, col=1)
     fig.add_hline(y=an['tick']['bid'], line=dict(color='#60a5fa', dash='dot', width=1),
                   annotation_text='bid ' + str(round(an['tick']['bid'], an['dec'])), annotation_position='bottom right', row=1, col=1)
+
+    # --- rango esperado del dia (bandas) ---
+    try:
+        r_ = I.rango_esperado(sim)
+        if r_:
+            fig.add_hrect(y0=r_['normal_min'], y1=r_['normal_max'], fillcolor='rgba(96,165,250,0.06)',
+                          line_width=0, layer='below', row=1, col=1)
+            for y_, txt_ in [(r_['normal_max'], 'techo normal'), (r_['normal_min'], 'suelo normal')]:
+                fig.add_hline(y=y_, line=dict(color='rgba(96,165,250,0.45)', dash='dot', width=1),
+                              annotation_text=txt_, annotation_position='bottom left',
+                              annotation_font=dict(size=9, color='#60a5fa'), row=1, col=1)
+            for y_, txt_ in [(r_['amplio_max'], 'techo amplio'), (r_['amplio_min'], 'suelo amplio')]:
+                fig.add_hline(y=y_, line=dict(color='rgba(96,165,250,0.25)', dash='dot', width=1),
+                              annotation_text=txt_, annotation_position='bottom left',
+                              annotation_font=dict(size=9, color='#3b6fa8'), row=1, col=1)
+    except Exception:
+        pass
+
+    # --- maximo y minimo de ayer ---
+    try:
+        d1_ = A.velas(sim, 'D1', 5, cerradas=True)
+        if len(d1_) >= 1:
+            hy, ly = float(d1_['high'].iloc[-1]), float(d1_['low'].iloc[-1])
+            fig.add_hline(y=hy, line=dict(color='#a78bfa', dash='dashdot', width=1),
+                          annotation_text='maximo de ayer ' + str(round(hy, an['dec'])), annotation_position='top right',
+                          annotation_font=dict(size=9, color='#a78bfa'), row=1, col=1)
+            fig.add_hline(y=ly, line=dict(color='#a78bfa', dash='dashdot', width=1),
+                          annotation_text='minimo de ayer ' + str(round(ly, an['dec'])), annotation_position='bottom right',
+                          annotation_font=dict(size=9, color='#a78bfa'), row=1, col=1)
+    except Exception:
+        pass
+
+    # --- VWAP del dia ---
+    try:
+        m5v = A.velas(sim, 'M5', 288)
+        if len(m5v) > 10:
+            m5v = m5v.copy(); ukv = A.a_uk(m5v.index)
+            m5v['uk'] = ukv
+            hoy_ = pd.Timestamp(ukv[-1]).normalize()
+            g_ = m5v[m5v['uk'] >= hoy_]
+            if len(g_) > 3:
+                vol_ = g_['tick_volume'].astype(float)
+                tp_ = (g_['high'] + g_['low'] + g_['close']) / 3
+                vwap_ = (tp_ * vol_).cumsum() / vol_.cumsum()
+                fig.add_trace(go.Scatter(x=g_['uk'], y=vwap_, mode='lines', name='VWAP',
+                                         line=dict(color='#fbbf24', width=1.5, dash='dot')), row=1, col=1)
+    except Exception:
+        pass
+
+    # --- marcas de eventos macro de hoy ---
+    try:
+        hoy0_ = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+        ag_ = PL.eventos_para(sim, N.agenda(hoy0_, hoy0_ + timedelta(days=1)))
+        vistos = set()
+        for _, e_ in ag_.head(6).iterrows():
+            t_ = pd.Timestamp(e_['hora_uk'])
+            if t_ < d['uk'].iloc[0] or t_ > d['uk'].iloc[-1] + pd.Timedelta(hours=2): continue
+            if t_ in vistos: continue
+            vistos.add(t_)
+            fig.add_vline(x=t_, line=dict(color='rgba(251,191,36,0.5)', dash='dot', width=1),
+                          annotation_text=str(e_['evento'])[:22], annotation_position='top',
+                          annotation_font=dict(size=9, color='#fbbf24'), row=1, col=1)
+    except Exception:
+        pass
+
+    # --- tus posiciones: entrada, break even, stop, objetivo y zona de resultado ---
     if len(posiciones):
         for _, p in posiciones[posiciones['simbolo'] == sim].iterrows():
-            fig.add_hline(y=p['entrada'], line=dict(color='white', width=2), annotation_text=p['tipo'] + ' ' + str(p['lotes']), row=1, col=1)
-            if p['sl']: fig.add_hline(y=p['sl'], line=dict(color='#dc2626', dash='dash'), annotation_text='SL', row=1, col=1)
-            if p['tp']: fig.add_hline(y=p['tp'], line=dict(color='#16a34a', dash='dash'), annotation_text='TP', row=1, col=1)
+            compra_ = p['tipo'] == 'COMPRA'
+            spr_ = an['tick']['spread']
+            be_ = p['entrada'] + (spr_ if compra_ else -spr_)      # donde sales sin perder ni ganar
+            ganando = (p['pnl'] or 0) >= 0
+            fig.add_hrect(y0=min(p['entrada'], p['actual']), y1=max(p['entrada'], p['actual']),
+                          fillcolor='rgba(22,163,74,0.10)' if ganando else 'rgba(220,38,38,0.10)',
+                          line_width=0, layer='below', row=1, col=1)
+            fig.add_hline(y=p['entrada'], line=dict(color='white', width=2),
+                          annotation_text=p['tipo'] + ' ' + str(p['lotes']) + '  (' + usd(p['pnl']) + ')',
+                          annotation_position='top right', annotation_font=dict(size=10, color='white'), row=1, col=1)
+            fig.add_hline(y=be_, line=dict(color='#9ca3af', dash='dot', width=1),
+                          annotation_text='break even ' + str(round(be_, an['dec'])),
+                          annotation_position='bottom right', annotation_font=dict(size=9, color='#9ca3af'), row=1, col=1)
+            if p['sl']:
+                fig.add_hline(y=p['sl'], line=dict(color='#dc2626', dash='dash'), annotation_text='SL', row=1, col=1)
+            if p['tp']:
+                fig.add_hline(y=p['tp'], line=dict(color='#16a34a', dash='dash'), annotation_text='TP', row=1, col=1)
     fig.update_layout(height=560, margin=dict(l=10, r=10, t=10, b=10), template='plotly_dark', showlegend=False,
                       xaxis_rangeslider_visible=False, barmode='relative', bargap=0.05)
     fig.update_yaxes(range=[ymin - margen, ymax + margen])
@@ -944,3 +1033,108 @@ with tab_mia:
             pass
         st.download_button('Descargar mis operaciones (CSV)', dm.to_csv(index=False).encode('utf-8'),
                            'mis_operaciones.csv', 'text/csv', key='dl_mia')
+
+
+# ================================================================
+# PESTANA 11 — CALCULADORA (que hacer con lo que ya tengo abierto)
+# ================================================================
+with tab_calc:
+    st.subheader('Calculadora de salidas')
+    st.caption('Prueba todas las formas de cerrar o mantener tus posiciones y las ordena por resultado esperado. '
+               'No existe una combinacion que gane siempre: lo que se busca es la que mas gana de media y la que '
+               'menos pierde en el peor caso.')
+    c_cal = A.cuenta()
+    if c_cal is None or len(c_cal['posiciones']) == 0:
+        st.info('Sin posiciones abiertas. Esta pestana trabaja sobre lo que tienes en el mercado.')
+    else:
+        # --- 6. una sola direccion ---
+        for txt in CAL.una_direccion(c_cal['posiciones']):
+            st.warning(txt)
+
+        sims = sorted(c_cal['posiciones']['simbolo'].unique())
+        col1, col2 = st.columns([2, 1])
+        sim_cal = col1.selectbox('Instrumento', sims,
+                                 format_func=lambda s_: A.INSTRUMENTOS.get(s_, {}).get('nombre', s_), key='sim_cal')
+        dias_cal = col2.selectbox('Horizonte', [1, 2, 3, 5], index=0, key='dias_cal',
+                                  format_func=lambda d_: str(d_) + (' dia' if d_ == 1 else ' dias'))
+        pos_cal = c_cal['posiciones'][c_cal['posiciones']['simbolo'] == sim_cal].reset_index(drop=True)
+        st.dataframe(pos_cal[['tipo', 'lotes', 'entrada', 'actual', 'sl', 'tp', 'pnl']].style.map(color_pnl, subset=['pnl']),
+                     hide_index=True, width='stretch', key='pos_cal')
+
+        with st.spinner('Probando combinaciones...'):
+            comb, vol_pct = CAL.combinaciones(pos_cal, sim_cal, dias_cal)
+        if len(comb) == 0:
+            st.info('Demasiadas posiciones para probar todas las combinaciones (maximo 10).')
+        else:
+            st.caption('Volatilidad usada: ' + str(round(vol_pct, 2)) + '% a ' + str(dias_cal) +
+                       (' dia' if dias_cal == 1 else ' dias') + ', calculada con los ultimos 90 dias.')
+            k = st.columns(3)
+            mejor_esp = comb.iloc[0]
+            mejor_peor = comb.sort_values('peor', ascending=False).iloc[0]
+            actual = comb[comb['combinacion'] == 'mantener todo']
+            k[0].metric('Mejor por resultado esperado', usd(mejor_esp['esperado']), mejor_esp['combinacion'],
+                        delta_color='off')
+            k[1].metric('Mejor en el peor caso', usd(mejor_peor['peor']), mejor_peor['combinacion'], delta_color='off')
+            if len(actual):
+                k[2].metric('Si no tocas nada', usd(actual.iloc[0]['esperado']),
+                            'peor caso ' + usd(actual.iloc[0]['peor']), delta_color='off')
+
+            sub_cal = st.tabs(['Mejores combinaciones', 'Frontera', 'Distribucion de precios', 'Evento', 'Tamano (Kelly)'])
+            with sub_cal[0]:
+                st.dataframe(comb.head(12).style.map(color_pnl, subset=['esperado', 'peor', 'mejor']),
+                             hide_index=True, width='stretch', key='comb_cal')
+                st.caption('esperado = media ponderada por la probabilidad de cada precio. peor / mejor = extremos '
+                           'del rango de 3 desviaciones. break_even = precio donde el conjunto cruza cero.')
+            with sub_cal[1]:
+                fr = CAL.frontera(comb)
+                st.dataframe(fr.style.map(color_pnl, subset=['esperado', 'peor', 'mejor']), hide_index=True,
+                             width='stretch', key='front_cal')
+                try:
+                    f = go.Figure()
+                    f.add_trace(go.Scatter(x=comb['peor'], y=comb['esperado'], mode='markers', name='todas',
+                                           marker=dict(size=6, color='rgba(150,150,150,0.5)'),
+                                           text=comb['combinacion']))
+                    f.add_trace(go.Scatter(x=fr['peor'], y=fr['esperado'], mode='markers+lines', name='frontera',
+                                           marker=dict(size=10, color='#16a34a'), text=fr['combinacion']))
+                    f.update_layout(height=380, xaxis_title='peor caso (USD)', yaxis_title='resultado esperado (USD)',
+                                    margin=dict(l=10, r=10, t=30, b=10))
+                    st.plotly_chart(f, width='stretch', key='front_graf')
+                except Exception:
+                    pass
+                st.caption('Las de la frontera son las unicas que merece la pena considerar: para cualquier otra, '
+                           'existe una que gana mas arriesgando lo mismo.')
+            with sub_cal[2]:
+                dist, _ = CAL.distribucion(sim_cal, dias_cal)
+                if dist is not None:
+                    vp_ = CAL._vp(sim_cal)
+                    dist = dist.copy()
+                    dist['resultado_si_no_tocas'] = [round(CAL.valor(pos_cal, px, vp_), 2) for px in dist['precio']]
+                    dist['precio'] = dist['precio'].round(3); dist['prob_pct'] = (dist['prob'] * 100).round(2)
+                    st.dataframe(dist[['precio', 'prob_pct', 'resultado_si_no_tocas']].style.map(
+                        color_pnl, subset=['resultado_si_no_tocas']), hide_index=True, width='stretch', key='dist_cal')
+            with sub_cal[3]:
+                hora_ev = st.number_input('Hora del evento (UK)', 0, 23, 15, key='hora_ev')
+                ev = CAL.evento(sim_cal, int(hora_ev))
+                if ev:
+                    st.markdown('Con ' + str(ev['muestras']) + ' dias de historial, a las ' + str(ev['hora']) +
+                                ':00 UK este instrumento se mueve de media **' + str(ev['mov_absoluto_pct']) +
+                                '%** en la hora siguiente, y sube el ' + str(ev['pct_al_alza']) + '% de las veces. '
+                                'Uno de cada diez dias se mueve mas del ' + str(ev['p90_pct']) + '%.')
+                    st.dataframe(CAL.impacto_evento(pos_cal, sim_cal, ev).style.map(color_pnl, subset=['resultado']),
+                                 hide_index=True, width='stretch', key='ev_cal')
+                else:
+                    st.caption('Sin datos suficientes para esa hora.')
+            with sub_cal[4]:
+                b_, ops_, m_ = A.historial(datetime.now(A.UK).replace(tzinfo=None) - timedelta(days=120))
+                kl = CAL.kelly(ops_, c_cal['equity']) if len(ops_) else None
+                if kl:
+                    kk = st.columns(4)
+                    kk[0].metric('Tus aciertos', str(kl['aciertos_pct']) + '%')
+                    kk[1].metric('Relacion ganancia/perdida', kl['relacion'])
+                    kk[2].metric('Kelly', str(kl['kelly_pct']) + '%')
+                    kk[3].metric('Medio Kelly (prudente)', str(kl['medio_kelly_pct']) + '%')
+                    (st.error if kl['kelly_pct'] <= 0 else st.info)(kl['veredicto'])
+                    st.caption('Esperanza por operacion: ' + usd(kl['esperanza_por_operacion']) +
+                               '. Si es negativa, ningun tamano arregla el sistema.')
+                else:
+                    st.caption('Hacen falta al menos 20 operaciones cerradas en los ultimos 120 dias.')
