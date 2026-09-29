@@ -41,6 +41,7 @@ import riesgo as RG
 import niveles as NV
 import contexto as CX
 import planes as PL
+import operativa as OP
 import rendimiento as RD
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
@@ -109,8 +110,10 @@ def cabecera():
 
 
 cabecera()
-(tab_res, tab_merc, tab_hist, tab_not, tab_recap, tab_plan, tab_op, tab_riesgo, tab_rend) = st.tabs(
-    ['Resumen', 'Mercados', 'Historial', 'Noticias', 'Recap', 'Plan diario', 'Oportunidades', 'Riesgo', 'Rendimiento'])
+(tab_res, tab_merc, tab_hist, tab_not, tab_recap, tab_plan, tab_op, tab_riesgo, tab_rend,
+ tab_mia) = st.tabs(
+    ['Resumen', 'Mercados', 'Historial', 'Noticias', 'Recap', 'Plan diario', 'Oportunidades', 'Riesgo',
+     'Rendimiento', 'Mi operativa'])
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -853,3 +856,91 @@ with tab_rend:
         st.code(texto, language=None)
         st.download_button('Descargar informe', texto.encode('utf-8'),
                            'informe_' + datetime.now(A.UK).strftime('%Y%m') + '.txt', 'text/plain')
+
+
+# ================================================================
+# PESTANA 10 — MI OPERATIVA (lo que dicen mis propias operaciones)
+# ================================================================
+with tab_mia:
+    st.subheader('Lo que dicen tus propias operaciones')
+    c_mia = A.cuenta()
+    eq_mia = c_mia['equity'] if c_mia else 3800.0
+
+    # --- avisos en vivo sobre lo que tienes abierto ---
+    try:
+        avs = OP.avisos_vivos(c_mia)
+        if avs:
+            st.markdown('**Ahora mismo**')
+            for nivel, txt in avs:
+                (st.error if nivel == 'rojo' else st.warning)(txt)
+        elif c_mia is not None and len(c_mia['posiciones']) == 0:
+            st.success('Sin posiciones abiertas: ninguna regla en riesgo.')
+        else:
+            st.success('Las posiciones abiertas cumplen tus reglas.')
+    except Exception as e:
+        st.caption('No se pudieron calcular los avisos: ' + str(e)[:90])
+
+    dias_mia = st.slider('Dias de historial a analizar', 30, 365, 120, 30, key='dias_mia')
+    desde_mia = datetime.now(A.UK).replace(tzinfo=None) - timedelta(days=dias_mia)
+
+    @st.cache_data(ttl=300, show_spinner='Analizando tu historial...')
+    def _ops_mias(dias, _marca):
+        return OP.operaciones(datetime.now(A.UK).replace(tzinfo=None) - timedelta(days=dias))
+
+    dm = _ops_mias(dias_mia, datetime.now(A.UK).strftime('%Y%m%d%H%M')[:-1])
+    if len(dm) < 10:
+        st.info('Hacen falta al menos 10 operaciones cerradas en el periodo elegido.')
+    else:
+        r = OP.resumen(dm)
+        k = st.columns(6)
+        k[0].metric('Operaciones', r['operaciones'])
+        k[1].metric('Aciertos', str(r['aciertos_pct']) + '%')
+        k[2].metric('Resultado', usd(r['pnl_total']))
+        k[3].metric('Ganancia media', usd(r['ganancia_media']))
+        k[4].metric('Perdida media', usd(r['perdida_media']))
+        k[5].metric('Duracion mediana', str(r['minutos_mediana']) + ' min')
+        if r['cuantas_borra']:
+            st.warning('Cada perdida borra ' + str(r['cuantas_borra']) + ' operaciones ganadoras. '
+                       'Tu peor operacion se llevo el ' + str(r['peor_pct_de_lo_ganado']) + '% de todo lo que ganaste.')
+
+        st.markdown('**Las reglas que salen de tus datos**')
+        for txt in OP.reglas_desde_datos(dm):
+            st.markdown('- ' + txt)
+
+        st.subheader('De donde sale y donde se va el dinero')
+        sub_mia = st.tabs(['Duracion', 'Tamano', 'Orden del dia', 'Hora', 'Instrumento'])
+        for pest_, col_ in zip(sub_mia, ['grupo_minutos', 'grupo_tamano', 'grupo_orden', 'franja', 'simbolo']):
+            with pest_:
+                t = OP.tabla(dm, col_)
+                if len(t):
+                    st.dataframe(t.style.map(color_pnl, subset=['pnl_total', 'pnl_medio', 'peor']),
+                                 hide_index=True, width='stretch', key='tmia_' + col_)
+
+        st.subheader('Que pasaria si repitieras 250 operaciones como estas')
+        mc = OP.monte_carlo(dm['pnl'].values, eq_mia)
+        mc2 = OP.monte_carlo(dm.drop(dm.nsmallest(5, 'pnl').index)['pnl'].values, eq_mia)
+        if mc and mc2:
+            comp = pd.DataFrame([mc, mc2], index=['con todas tus operaciones', 'sin las 5 peores']).T
+            comp = comp.astype(str)
+            st.dataframe(comp, width='stretch', key='mc_mia')
+            st.caption('4.000 simulaciones remuestreando tus resultados reales. La diferencia entre las dos columnas '
+                       'es lo que te cuestan las operaciones sin control.')
+            if mc['prob_quiebra_pct'] > 10:
+                st.error('Repitiendo esta operativa, la probabilidad de quedarte sin cuenta es del ' +
+                         str(mc['prob_quiebra_pct']) + '%. Sin las cinco peores operaciones baja al ' +
+                         str(mc2['prob_quiebra_pct']) + '%.')
+
+        try:
+            real, sin = OP.curva_sin_peores(dm, eq_mia)
+            f = go.Figure()
+            f.add_trace(go.Scatter(x=real['fecha'], y=real['real'], name='tu curva real',
+                                   line=dict(color='#dc2626', width=2)))
+            f.add_trace(go.Scatter(x=sin['fecha'], y=sin['sin_las_peores'], name='sin las 5 peores',
+                                   line=dict(color='#16a34a', width=2, dash='dot')))
+            f.update_layout(height=340, margin=dict(l=10, r=10, t=30, b=10),
+                            title='Tu curva frente a la que habrias tenido evitando cinco operaciones')
+            st.plotly_chart(f, width='stretch', key='curva_mia')
+        except Exception:
+            pass
+        st.download_button('Descargar mis operaciones (CSV)', dm.to_csv(index=False).encode('utf-8'),
+                           'mis_operaciones.csv', 'text/csv', key='dl_mia')
