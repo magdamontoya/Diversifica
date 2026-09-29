@@ -230,90 +230,24 @@ def grafico(sim, an, posiciones):
     fig.add_hline(y=an['tick']['bid'], line=dict(color='#60a5fa', dash='dot', width=1),
                   annotation_text='bid ' + str(round(an['tick']['bid'], an['dec'])), annotation_position='bottom right', row=1, col=1)
 
-    # --- rango esperado del dia (bandas) ---
+    # --- suelo y techo del dia esperado ---
     try:
         r_ = I.rango_esperado(sim)
         if r_:
-            fig.add_hrect(y0=r_['normal_min'], y1=r_['normal_max'], fillcolor='rgba(96,165,250,0.06)',
-                          line_width=0, layer='below', row=1, col=1)
-            for y_, txt_ in [(r_['normal_max'], 'techo normal'), (r_['normal_min'], 'suelo normal')]:
+            for y_, txt_ in [(r_['normal_max'], 'techo'), (r_['normal_min'], 'suelo')]:
                 fig.add_hline(y=y_, line=dict(color='rgba(96,165,250,0.45)', dash='dot', width=1),
                               annotation_text=txt_, annotation_position='bottom left',
                               annotation_font=dict(size=9, color='#60a5fa'), row=1, col=1)
-            for y_, txt_ in [(r_['amplio_max'], 'techo amplio'), (r_['amplio_min'], 'suelo amplio')]:
-                fig.add_hline(y=y_, line=dict(color='rgba(96,165,250,0.25)', dash='dot', width=1),
-                              annotation_text=txt_, annotation_position='bottom left',
-                              annotation_font=dict(size=9, color='#3b6fa8'), row=1, col=1)
-    except Exception:
-        pass
-
-    # --- maximo y minimo de ayer ---
-    try:
-        d1_ = A.velas(sim, 'D1', 5, cerradas=True)
-        if len(d1_) >= 1:
-            hy, ly = float(d1_['high'].iloc[-1]), float(d1_['low'].iloc[-1])
-            fig.add_hline(y=hy, line=dict(color='#a78bfa', dash='dashdot', width=1),
-                          annotation_text='maximo de ayer ' + str(round(hy, an['dec'])), annotation_position='top right',
-                          annotation_font=dict(size=9, color='#a78bfa'), row=1, col=1)
-            fig.add_hline(y=ly, line=dict(color='#a78bfa', dash='dashdot', width=1),
-                          annotation_text='minimo de ayer ' + str(round(ly, an['dec'])), annotation_position='bottom right',
-                          annotation_font=dict(size=9, color='#a78bfa'), row=1, col=1)
-    except Exception:
-        pass
-
-    # --- VWAP del dia ---
-    try:
-        m5v = A.velas(sim, 'M5', 288)
-        if len(m5v) > 10:
-            m5v = m5v.copy(); ukv = A.a_uk(m5v.index)
-            m5v['uk'] = ukv
-            hoy_ = pd.Timestamp(ukv[-1]).normalize()
-            g_ = m5v[m5v['uk'] >= hoy_]
-            if len(g_) > 3:
-                vol_ = g_['tick_volume'].astype(float)
-                tp_ = (g_['high'] + g_['low'] + g_['close']) / 3
-                vwap_ = (tp_ * vol_).cumsum() / vol_.cumsum()
-                fig.add_trace(go.Scatter(x=g_['uk'], y=vwap_, mode='lines', name='VWAP',
-                                         line=dict(color='#fbbf24', width=1.5, dash='dot')), row=1, col=1)
-    except Exception:
-        pass
-
-    # --- marcas de eventos macro de hoy ---
-    try:
-        hoy0_ = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
-        ag_ = PL.eventos_para(sim, N.agenda(hoy0_, hoy0_ + timedelta(days=1)))
-        vistos = set()
-        for _, e_ in ag_.head(6).iterrows():
-            t_ = pd.Timestamp(e_['hora_uk'])
-            if t_ < d['uk'].iloc[0] or t_ > d['uk'].iloc[-1] + pd.Timedelta(hours=2): continue
-            if t_ in vistos: continue
-            vistos.add(t_)
-            fig.add_vline(x=t_, line=dict(color='rgba(251,191,36,0.5)', dash='dot', width=1),
-                          annotation_text=str(e_['evento'])[:22], annotation_position='top',
-                          annotation_font=dict(size=9, color='#fbbf24'), row=1, col=1)
     except Exception:
         pass
 
     # --- tus posiciones: entrada, break even, stop, objetivo y zona de resultado ---
     if len(posiciones):
         for _, p in posiciones[posiciones['simbolo'] == sim].iterrows():
-            compra_ = p['tipo'] == 'COMPRA'
-            spr_ = an['tick']['spread']
-            be_ = p['entrada'] + (spr_ if compra_ else -spr_)      # donde sales sin perder ni ganar
-            ganando = (p['pnl'] or 0) >= 0
-            fig.add_hrect(y0=min(p['entrada'], p['actual']), y1=max(p['entrada'], p['actual']),
-                          fillcolor='rgba(22,163,74,0.10)' if ganando else 'rgba(220,38,38,0.10)',
-                          line_width=0, layer='below', row=1, col=1)
             fig.add_hline(y=p['entrada'], line=dict(color='white', width=2),
-                          annotation_text=p['tipo'] + ' ' + str(p['lotes']) + '  (' + usd(p['pnl']) + ')',
-                          annotation_position='top right', annotation_font=dict(size=10, color='white'), row=1, col=1)
-            fig.add_hline(y=be_, line=dict(color='#9ca3af', dash='dot', width=1),
-                          annotation_text='break even ' + str(round(be_, an['dec'])),
-                          annotation_position='bottom right', annotation_font=dict(size=9, color='#9ca3af'), row=1, col=1)
-            if p['sl']:
-                fig.add_hline(y=p['sl'], line=dict(color='#dc2626', dash='dash'), annotation_text='SL', row=1, col=1)
-            if p['tp']:
-                fig.add_hline(y=p['tp'], line=dict(color='#16a34a', dash='dash'), annotation_text='TP', row=1, col=1)
+                          annotation_text=p['tipo'] + ' ' + str(p['lotes']), row=1, col=1)
+            if p['sl']: fig.add_hline(y=p['sl'], line=dict(color='#dc2626', dash='dash'), annotation_text='SL', row=1, col=1)
+            if p['tp']: fig.add_hline(y=p['tp'], line=dict(color='#16a34a', dash='dash'), annotation_text='TP', row=1, col=1)
     fig.update_layout(height=560, margin=dict(l=10, r=10, t=10, b=10), template='plotly_dark', showlegend=False,
                       xaxis_rangeslider_visible=False, barmode='relative', bargap=0.05)
     fig.update_yaxes(range=[ymin - margen, ymax + margen])
