@@ -74,6 +74,7 @@ desde = st.sidebar.date_input('Historial desde', value=date(2026, 9, 1))
 tf_grafico = st.sidebar.radio('Velas del grafico', ['M1', 'M5', 'M15', 'H1'], index=1, horizontal=True)
 n_velas = st.sidebar.slider('Velas visibles', 50, 400, 150, step=25)
 fuerza_min = st.sidebar.slider('Mostrar niveles con fuerza desde (%)', 10, 90, 40, step=5)
+bollinger = st.sidebar.checkbox('Bandas de Bollinger (20, 2)', value=True)
 st.sidebar.caption('Solo lectura: este panel no opera.')
 
 
@@ -227,6 +228,19 @@ def grafico(sim, an, posiciones):
         if poc is not None:
             fig.add_hline(y=poc, line=dict(color='orange', dash='dash', width=2), annotation_text='POC ' + str(poc),
                           annotation_position='top left', row=1, col=1)
+    # --- bandas de Bollinger (20 velas, 2 desviaciones) ---
+    if bollinger and len(d) >= 25:
+        med = d['close'].rolling(20).mean()
+        des = d['close'].rolling(20).std()
+        alta = med + 2 * des; baja = med - 2 * des
+        fig.add_trace(go.Scatter(x=d['uk'], y=alta, mode='lines', name='Bollinger alta',
+                                 line=dict(color='rgba(147,197,253,0.55)', width=1)), row=1, col=1)
+        fig.add_trace(go.Scatter(x=d['uk'], y=baja, mode='lines', name='Bollinger baja',
+                                 line=dict(color='rgba(147,197,253,0.55)', width=1),
+                                 fill='tonexty', fillcolor='rgba(147,197,253,0.07)'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=d['uk'], y=med, mode='lines', name='media 20',
+                                 line=dict(color='rgba(147,197,253,0.8)', width=1, dash='dot')), row=1, col=1)
+
     fig.add_hline(y=an['tick']['bid'], line=dict(color='#60a5fa', dash='dot', width=1),
                   annotation_text='bid ' + str(round(an['tick']['bid'], an['dec'])), annotation_position='bottom right', row=1, col=1)
 
