@@ -2,7 +2,7 @@
 # ================================================================
 # EXPORTAR DATOS PARA EL BACKTEST DEL MONITOR
 #
-# Descarga 12 meses de velas M5, M15, H1 y D1 de los 5 instrumentos
+# Descarga 12 meses de velas M5, M15, H1 y D1 de los 6 instrumentos
 # (con volumen de ticks y spread real) y los empaqueta en
 #     C:\diversifica\datos_backtest.zip
 # para subirlo a Google Drive.
@@ -17,7 +17,7 @@ import MetaTrader5 as mt5
 import pandas as pd
 
 MT5_PATH = 'C:/Program Files/Pepperstone MetaTrader 5/terminal64.exe'
-SIMBOLOS = ['XAUUSD', 'US30', 'NAS100', 'SpotBrent', 'BTCUSD']
+SIMBOLOS = ['XAUUSD', 'US30', 'NAS100', 'SpotBrent', 'BTCUSD', 'ETHUSD']
 MESES = 12
 # dias extra antes del inicio para calentar los indicadores
 TFS = {'M5': (mt5.TIMEFRAME_M5, 2), 'M15': (mt5.TIMEFRAME_M15, 10),
