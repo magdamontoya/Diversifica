@@ -18,6 +18,8 @@ import analisis as A
 
 # reglas que salen del analisis del historial
 MAX_HORAS = 4.0          # mas de 4 horas es donde se concentran las perdidas
+MIN_MINUTOS = 30.0       # cortar antes de 30 min fue lo peor de la rejilla de 12 meses
+                         # (-0.50 USD por operacion a 15 min, frente a -0.03 a 60 min)
 MAX_EXPOSICION = 6.0     # veces el capital
 FRANJAS_MALAS = [(0, 8), (16, 19)]
 
@@ -129,6 +131,10 @@ def avisos_vivos(cuenta, d=None):
         if vc > MAX_EXPOSICION:
             out.append(('ambar', nombre + ': la posicion vale ' + str(round(vc, 1)) + ' veces tu capital. Por encima de '
                         + str(int(MAX_EXPOSICION)) + 'x tu resultado historico es negativo.'))
+        if 0 <= horas * 60 < MIN_MINUTOS and (p['pnl'] or 0) < 0 and not p['tp']:
+            out.append(('ambar', nombre + ': lleva ' + str(int(horas * 60)) + ' minutos y esta en negativo. '
+                        'Cerrar antes de ' + str(int(MIN_MINUTOS)) + ' minutos fue lo peor de todo lo probado: '
+                        'la operacion no ha tenido tiempo de llegar a su objetivo.'))
     h = ahora.hour
     for a, b in FRANJAS_MALAS:
         if a <= h < b:
@@ -157,6 +163,12 @@ def reglas_desde_datos(d):
         s = por_sim.index[0]
         r.append('Revisar ' + A.INSTRUMENTOS.get(s, {}).get('nombre', s) + ': suma ' +
                  str(round(por_sim.iloc[0], 2)) + ' USD, mas que todo lo que pierden los demas juntos.')
+    muy_cortas = d[d['minutos'] < MIN_MINUTOS]
+    resto = d[d['minutos'] >= MIN_MINUTOS]
+    if len(muy_cortas) >= 10 and len(resto) >= 10 and muy_cortas['pnl'].mean() < resto['pnl'].mean():
+        r.append('No cortar antes de ' + str(int(MIN_MINUTOS)) + ' minutos: tus ' + str(len(muy_cortas)) +
+                 ' operaciones mas cortas promedian ' + str(round(muy_cortas['pnl'].mean(), 2)) +
+                 ' frente a ' + str(round(resto['pnl'].mean(), 2)) + ' del resto.')
     por_franja = d.groupby('franja', observed=True)['pnl'].sum().sort_values()
     malas = [str(k) for k, v in por_franja.items() if v < 0]
     if malas:

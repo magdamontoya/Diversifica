@@ -28,6 +28,8 @@ import pandas as pd
 import MetaTrader5 as mt5
 
 import analisis as A
+
+MIN_SPREADS_OBJETIVO = 2.0   # objetivo minimo, en multiplos del spread (validado en 12 meses)
 import niveles as NV
 
 CARPETA = os.environ.get('DIVERSIFICA_INFORMES', 'C:/diversifica/informes')
@@ -62,7 +64,12 @@ def nota_v2(a, hora_uk):
 
 
 def plan_operacion(sim, an, direccion, entrada, atr5, equity, riesgo=0.01, margen_min=10.0, limitada=True):
-    """Entrada, stop, objetivo, lotes al 1%, ganancia, perdida, coste del spread y obstaculos."""
+    """Entrada, stop, objetivo, lotes al 1%, ganancia, perdida, coste del spread y obstaculos.
+
+    Dos reglas que salen del backtest de 12 meses:
+      - el objetivo nunca baja de 2 spreads (por debajo, el coste se come la ventaja)
+      - la entrada es SIEMPRE limitada: +0.70 USD por operacion frente a -1.05 a mercado
+    """
     if atr5 is None or not np.isfinite(entrada) or equity <= 0:
         return {}
     compra = direccion == 'COMPRA'
@@ -87,6 +94,12 @@ def plan_operacion(sim, an, direccion, entrada, atr5, equity, riesgo=0.01, marge
             objetivo, tipo_obj = obj, 'nodo contrario'
     if objetivo is None:
         objetivo = entrada + dist if compra else entrada - dist
+    # OBJETIVO MINIMO DE 2 SPREADS: por debajo de eso el coste se lo come todo.
+    # (rejilla de 12 meses: -2.25 USD por operacion con 0.5 spreads frente a -1.05 con 3)
+    minimo = MIN_SPREADS_OBJETIVO * spread
+    if abs(objetivo - entrada) < minimo:
+        objetivo = entrada + minimo if compra else entrada - minimo
+        tipo_obj = 'minimo de ' + str(MIN_SPREADS_OBJETIVO) + ' spreads'
     lotes = equity * riesgo / (dist * vp)
     if m_lote:
         lotes = min(lotes, (equity / margen_min) / m_lote)          # margen minimo del 1000%

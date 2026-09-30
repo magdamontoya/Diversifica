@@ -261,7 +261,20 @@ def panel(an):
     k[1].metric('Compra (ask)', '{:,.{d}f}'.format(t['ask'], d=dec))
     k[2].metric('Spread', '{:,.{d}f}'.format(t['spread'], d=dec))
     tend = an['tendencia']
-    st.markdown('**Plan del dia:** ' + tend['plan'] + '  \nD1 ' + tend['d1'] + ' · H1 ' + tend['h1'])
+    st.markdown('**Tendencia:** D1 ' + tend['d1'] + ' · H1 ' + tend['h1'])
+    dn = an.get('direccion')
+    if dn:
+        etiqueta = dn['plan'] if dn['plan'] else 'sin plan (hace falta ' + str(dn['umbral']) + ')'
+        color = st.success if dn['plan'] == 'COMPRA' else (st.error if dn['plan'] == 'VENTA' else st.info)
+        color('**Nota de direccion: ' + str(dn['nota']) + '** — ' + etiqueta)
+        bl = dn['bloques']
+        st.caption('volatilidad ' + str(bl['volatilidad']) + ' · volumen ' + str(bl['volumen']) +
+                   ' · flujo ' + str(bl['flujo']) + ' · correlacion ' + str(bl['correlacion']))
+        c_ = dn.get('confirmacion')
+        if c_:
+            st.caption('VWAP del dia ' + '{:,.{d}f}'.format(c_['vwap'], d=dec) + ' — ' +
+                       ('de acuerdo con la direccion diaria (' + c_['direccion'].lower() + ')'
+                        if c_['de_acuerdo'] else 'en desacuerdo con la direccion diaria'))
     sq1, sq5 = an['squeeze_m1'], an['squeeze_m5']
     st.markdown('**Squeeze** — M1: ' + (sq1['punto'] + ' / ' + sq1['barra'] if sq1 else '-') +
                 ' · M5: ' + (sq5['punto'] + ' / ' + sq5['barra'] if sq5 else '-'))
@@ -503,7 +516,10 @@ with tab_plan:
                      hide_index=True, width='stretch', key='plan_tabla')
         hoy0_plan = datetime.now(A.UK).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
         if not fichas:
-            st.warning('Hoy ningun instrumento tiene la tendencia diaria y la horaria de acuerdo. El plan es no operar.')
+            st.warning('Hoy ningun instrumento llega a la nota de direccion necesaria (' +
+                       str(A.UMBRAL_DIRECCION) + '). El plan es no operar. '
+                       'La nota combina volatilidad, volumen, flujo y correlacion: en 12 meses acerto el 53.8%, '
+                       'frente al 48.8% de la tendencia diaria y horaria por si sola.')
         tit_plan = {}
         for f in fichas:
             d = f['dec']

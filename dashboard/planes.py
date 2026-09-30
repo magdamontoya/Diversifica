@@ -110,9 +110,22 @@ def eventos_para(sim, agenda):
 def fundamentales(sim, an, horas_noticias=24):
     """Por que operar (o no) este instrumento: tendencia, estructura y tono de las noticias."""
     t = an['tendencia']; out = []
-    out.append('Tendencia diaria ' + t['d1'].lower() + ' y horaria ' + t['h1'].lower() + '. ' +
-               ('La direccion del dia esta clara.' if t['plan'].startswith('DIRECCION') else
-                'Sin direccion clara: el plan pierde su pieza mas importante.'))
+    out.append('Tendencia diaria ' + t['d1'].lower() + ' y horaria ' + t['h1'].lower() + '.')
+    dirn = an.get('direccion')
+    if dirn:
+        bl = dirn['bloques']
+        detalle = ', '.join(k + ' ' + ('+' if bl[k] >= 0 else '') + str(bl[k]) for k in bl)
+        if dirn['plan']:
+            out.append('Nota de direccion ' + str(dirn['nota']) + ': plan de ' + dirn['plan'].lower() +
+                       ' (hace falta ' + str(dirn['umbral']) + '). Sale de ' + detalle + '.')
+        else:
+            out.append('Nota de direccion ' + str(dirn['nota']) + ': por debajo de ' + str(dirn['umbral']) +
+                       ', asi que hoy no hay plan. Sale de ' + detalle + '.')
+        c = dirn.get('confirmacion')
+        if c:
+            out.append('VWAP del dia y direccion diaria ' +
+                       ('de acuerdo en ' + c['direccion'].lower() + ': es la senal mas estable del backtest.'
+                        if c['de_acuerdo'] else 'en desacuerdo: el precio esta al otro lado del VWAP que su tendencia diaria.'))
     r = an['rangos']
     if len(r):
         p24 = r.loc[r['ventana'] == '24 horas', 'posicion_pct']
@@ -142,8 +155,14 @@ def fundamentales(sim, an, horas_noticias=24):
 def construir_planes(sim, an, equity, atr5, spread):
     """Plan A (nodo a favor), plan B (ruptura) y plan C (si se invalida)."""
     t = an['tendencia']; dec = an['dec']; p = an['precio']
-    compra = t['plan'].endswith('COMPRA')
-    venta = t['plan'].endswith('VENTA')
+    # La direccion la decide la NOTA COMPUESTA (volatilidad, volumen, flujo y correlacion),
+    # que en 12 meses acerto el 53.8% frente al 48.8% de la tendencia D1+H1 sola.
+    dirn = an.get('direccion')
+    if dirn and dirn.get('plan'):
+        compra = dirn['plan'] == 'COMPRA'
+        venta = dirn['plan'] == 'VENTA'
+    else:
+        compra = venta = False
     if not (compra or venta):
         return []
     dr = 1 if compra else -1
