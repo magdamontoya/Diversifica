@@ -359,9 +359,14 @@ with tab_merc:
         except Exception as e:
             T_ent = pd.DataFrame(); st.caption('No se pudo calcular: ' + str(e)[:90])
         if len(T_ent):
-            st.dataframe(T_ent[['instrumento', 'tipo', 'precio_ahora', 'entrada', 'objetivo', 'distancia',
-                                'lotes', 'ganancia_usd', 'margen', 'coste_spread', 'pct_del_objetivo']],
+            st.dataframe(T_ent[['instrumento', 'tipo', 'precio_ahora', 'entrada', 'objetivo', 'falta',
+                                'cerca', 'lotes', 'ganancia_usd', 'margen', 'coste_spread',
+                                'pct_del_objetivo']],
                          hide_index=True, width='stretch', key='tabla_entradas')
+            fij = T_ent['fijada'].iloc[0]; cam = T_ent['cambia'].iloc[0]
+            st.caption('Los niveles salen del cierre de la vela de 1 hora de las ' + str(fij) +
+                       ' y NO se mueven hasta las ' + str(cam) + '. Solo cambia la columna del precio '
+                       'y la de cuanto falta. La columna "cerca" marca las entradas a menos de 0.15 ATR.')
             st.markdown('**Comando para dejar la orden**')
             cc = st.columns(2)
             opciones = [r['instrumento'] + ' · ' + r['tipo'] for _, r in T_ent.iterrows()]
@@ -370,7 +375,8 @@ with tab_merc:
             cc[1].metric('Si llega al objetivo', usd(fila['ganancia_usd']))
             st.code(ENT.comando(fila), language='powershell')
             st.caption('La orden caduca en ' + str(ENT.VALIDEZ_HORAS) + ' horas si no se llena. '
-                       'El coste del spread es el ' + str(fila['pct_del_objetivo']) + '% del objetivo en esta.')
+                       'El coste del spread es el ' + str(fila['pct_del_objetivo']) + '% del objetivo. '
+                       'Faltan ' + str(fila['falta']) + ' puntos para que el precio llegue a la entrada.')
 
     panel_entradas()
 

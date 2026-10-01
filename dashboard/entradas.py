@@ -37,8 +37,15 @@ def entradas(sim, equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0):
     """Las dos entradas limitadas del instrumento, con lotes y objetivo."""
     tk = A.tick(sim)
     if not tk: return None
-    atr = _atr_h1(sim)
+    h1 = A.velas(sim, 'H1', 60, cerradas=True)
+    if len(h1) < 20: return None
+    atr = float(A.true_range(h1).rolling(14).mean().iloc[-1])
     if not atr or atr <= 0: return None
+    # REFERENCIA FIJA: el cierre de la ultima vela de 1 hora YA CERRADA.
+    # Con el precio del tick, los niveles se moverian con cada parpadeo y nunca
+    # sabrias cuando entrar. Asi la entrada solo cambia una vez por hora.
+    ref = float(h1['close'].iloc[-1])
+    hora_ref = pd.Timestamp(A.a_uk(h1.index)[-1])
     p = float(tk['bid']); spread = float(tk['spread'])
     dec = A.INSTRUMENTOS.get(sim, {}).get('dec', 2)
     with A.LOCK:
@@ -51,7 +58,7 @@ def entradas(sim, equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0):
 
     filas = []
     for tipo, dr in (('COMPRA', 1), ('VENTA', -1)):
-        entrada = p - dr * DIST_ATR * atr
+        entrada = ref - dr * DIST_ATR * atr
         objetivo = entrada + dr * OBJETIVO_ATR * atr
         recorrido = abs(objetivo - entrada)
         # el tamano se calcula con el recorrido, ya que no hay stop
@@ -65,11 +72,15 @@ def entradas(sim, equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0):
         filas.append(dict(
             instrumento=A.INSTRUMENTOS.get(sim, {}).get('nombre', sim), simbolo=sim, tipo=tipo,
             precio_ahora=round(p, dec), entrada=round(entrada, dec), objetivo=round(objetivo, dec),
-            distancia=round(abs(p - entrada), dec), lotes=round(float(lotes), 2),
+            falta=round(abs(p - entrada), dec),
+            cerca=('SI' if abs(p - entrada) <= 0.15 * atr else ''),
+            lotes=round(float(lotes), 2),
             ganancia_usd=round(float(ganancia), 2), margen=round(float(m_lote * lotes), 2),
             coste_spread=round(float(coste), 2),
             pct_del_objetivo=round(float(coste / ganancia * 100), 1) if ganancia else None,
-            atr_h1=round(atr, dec)))
+            atr_h1=round(atr, dec), referencia=round(ref, dec),
+            fijada=hora_ref.strftime('%H:%M'),
+            cambia=(hora_ref + pd.Timedelta(hours=1)).strftime('%H:%M')))
     return pd.DataFrame(filas)
 
 
