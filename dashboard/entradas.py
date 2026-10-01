@@ -35,12 +35,12 @@ def _atr_h1(sim):
 
 def entradas(sim, equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0):
     """Las dos entradas limitadas del instrumento, con lotes y objetivo."""
-    an = A.analisis_instrumento(sim)
-    if an is None: return None
+    tk = A.tick(sim)
+    if not tk: return None
     atr = _atr_h1(sim)
     if not atr or atr <= 0: return None
-    p = an['precio']; dec = an['dec']
-    spread = an['tick']['spread']
+    p = float(tk['bid']); spread = float(tk['spread'])
+    dec = A.INSTRUMENTOS.get(sim, {}).get('dec', 2)
     with A.LOCK:
         i = mt5.symbol_info(sim)
         t = mt5.symbol_info_tick(sim)

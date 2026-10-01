@@ -340,6 +340,7 @@ with tab_merc:
     # --- entradas con orden limitada a 1 ATR (lo unico que mejoro en el backtest) ---
     @st.fragment(run_every=refresco)
     def panel_entradas():
+      with st.expander('Entradas con orden limitada a 1 ATR — las validadas en el backtest', expanded=True):
         st.caption('A mercado el backtest da -10.85 USD por operacion; en el nodo de volumen, -2.22; '
                    'con la limitada a 1 ATR, +18.02 (semestre A +30.22, semestre B +5.74). '
                    'Objetivo a la misma distancia que la entrada. Sin stop, como pediste.')
@@ -371,8 +372,7 @@ with tab_merc:
             st.caption('La orden caduca en ' + str(ENT.VALIDEZ_HORAS) + ' horas si no se llena. '
                        'El coste del spread es el ' + str(fila['pct_del_objetivo']) + '% del objetivo en esta.')
 
-    with st.expander('Entradas con orden limitada a 1 ATR — las validadas en el backtest', expanded=True):
-        panel_entradas()
+    panel_entradas()
 
     sub = st.tabs([A.INSTRUMENTOS[s]['nombre'] + ' (' + s + ')' for s in A.INSTRUMENTOS])
     for pestana, sim in zip(sub, A.INSTRUMENTOS):
