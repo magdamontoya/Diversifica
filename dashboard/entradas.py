@@ -1,0 +1,96 @@
+# -*- coding: utf-8 -*-
+# ================================================================
+# ENTRADAS.PY — las entradas que salieron validadas en el backtest
+#
+# De todo lo probado, lo unico que mejoro de forma consistente fue la
+# ORDEN LIMITADA a 1 ATR del precio, con el objetivo a la misma distancia
+# que el stop:
+#
+#   a mercado            -10.85 USD por operacion
+#   nodo de volumen       -2.22
+#   limitada 1.0 ATR     +18.02   (A: +30.22  B: +5.74)
+#
+# Esta tabla calcula, para cada instrumento: donde poner la limitada de
+# compra y la de venta, el objetivo, los lotes al riesgo elegido, y el
+# comando de MT5 listo para copiar. SIN stop, como pediste.
+# ================================================================
+
+import numpy as np
+import pandas as pd
+import MetaTrader5 as mt5
+
+import analisis as A
+
+DIST_ATR = 1.0           # la limitada se pone a 1 ATR del precio
+OBJETIVO_ATR = 1.0       # el objetivo, a la misma distancia (1:1 fue lo mejor)
+VALIDEZ_HORAS = 3
+TERMINAL = 'C:/Program Files/Pepperstone MetaTrader 5/terminal64.exe'
+
+
+def _atr_h1(sim):
+    h1 = A.velas(sim, 'H1', 60, cerradas=True)
+    if len(h1) < 20: return None
+    return float(A.true_range(h1).rolling(14).mean().iloc[-1])
+
+
+def entradas(sim, equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0):
+    """Las dos entradas limitadas del instrumento, con lotes y objetivo."""
+    an = A.analisis_instrumento(sim)
+    if an is None: return None
+    atr = _atr_h1(sim)
+    if not atr or atr <= 0: return None
+    p = an['precio']; dec = an['dec']
+    spread = an['tick']['spread']
+    with A.LOCK:
+        i = mt5.symbol_info(sim)
+        t = mt5.symbol_info_tick(sim)
+        m_lote = mt5.order_calc_margin(mt5.ORDER_TYPE_BUY, sim, 1.0, t.ask if t else p) or 0
+    if i is None: return None
+    vp = i.trade_tick_value / i.trade_tick_size if i.trade_tick_size else 1.0
+    paso = i.volume_step or 0.01
+
+    filas = []
+    for tipo, dr in (('COMPRA', 1), ('VENTA', -1)):
+        entrada = p - dr * DIST_ATR * atr
+        objetivo = entrada + dr * OBJETIVO_ATR * atr
+        recorrido = abs(objetivo - entrada)
+        # el tamano se calcula con el recorrido, ya que no hay stop
+        lotes = equity * riesgo / (recorrido * vp) if recorrido > 0 else 0
+        tope = max((equity / nivel_margen) - margen_usado, 0)
+        if m_lote: lotes = min(lotes, tope / m_lote)
+        lotes = np.floor(lotes / paso + 1e-9) * paso
+        if lotes < (i.volume_min or 0.01): lotes = i.volume_min or 0.01
+        ganancia = recorrido * vp * lotes
+        coste = spread * vp * lotes
+        filas.append(dict(
+            instrumento=A.INSTRUMENTOS.get(sim, {}).get('nombre', sim), simbolo=sim, tipo=tipo,
+            precio_ahora=round(p, dec), entrada=round(entrada, dec), objetivo=round(objetivo, dec),
+            distancia=round(abs(p - entrada), dec), lotes=round(float(lotes), 2),
+            ganancia_usd=round(float(ganancia), 2), margen=round(float(m_lote * lotes), 2),
+            coste_spread=round(float(coste), 2),
+            pct_del_objetivo=round(float(coste / ganancia * 100), 1) if ganancia else None,
+            atr_h1=round(atr, dec)))
+    return pd.DataFrame(filas)
+
+
+def tabla_todos(equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0, instrumentos=None):
+    partes = []
+    for s in (instrumentos or list(A.INSTRUMENTOS)):
+        d = entradas(s, equity, riesgo, nivel_margen, margen_usado)
+        if d is not None and len(d): partes.append(d)
+    if not partes: return pd.DataFrame()
+    return pd.concat(partes, ignore_index=True)
+
+
+def comando(fila):
+    """El comando de MT5 para dejar la orden limitada, sin stop."""
+    sim = fila['simbolo']; tipo = fila['tipo']
+    orden = 'ORDER_TYPE_BUY_LIMIT' if tipo == 'COMPRA' else 'ORDER_TYPE_SELL_LIMIT'
+    return ("python -c \"import MetaTrader5 as mt5; mt5.initialize('" + TERMINAL + "'); "
+            "s='" + sim + "'; mt5.symbol_select(s,True); t=mt5.symbol_info_tick(s); "
+            "exp=t.time+" + str(VALIDEZ_HORAS) + "*3600; "
+            "r=mt5.order_send({'action':mt5.TRADE_ACTION_PENDING,'symbol':s,'volume':" + str(fila['lotes']) + ","
+            "'type':mt5." + orden + ",'price':" + str(fila['entrada']) + ",'sl':0.0,'tp':" + str(fila['objetivo']) + ","
+            "'deviation':20,'magic':77777777,'comment':'limitada 1 ATR',"
+            "'type_time':mt5.ORDER_TIME_SPECIFIED,'expiration':exp,"
+            "'type_filling':mt5.ORDER_FILLING_RETURN}); print(r.retcode, r.comment); mt5.shutdown()\"")

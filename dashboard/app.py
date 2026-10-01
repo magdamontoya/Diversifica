@@ -43,6 +43,7 @@ import contexto as CX
 import planes as PL
 import operativa as OP
 import calculadora as CAL
+import entradas as ENT
 import rendimiento as RD
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
@@ -336,6 +337,38 @@ def panel(an):
 
 
 with tab_merc:
+    # --- entradas con orden limitada a 1 ATR (lo unico que mejoro en el backtest) ---
+    with st.expander('Entradas con orden limitada a 1 ATR — las validadas en el backtest', expanded=True):
+        st.caption('A mercado el backtest da -10.85 USD por operacion; en el nodo de volumen, -2.22; '
+                   'con la limitada a 1 ATR, +18.02 (semestre A +30.22, semestre B +5.74). '
+                   'Objetivo a la misma distancia que la entrada. Sin stop, como pediste.')
+        c_ent = A.cuenta()
+        eq_ent = c_ent['equity'] if c_ent else 3500.0
+        mu_ent = float(c_ent['margen'] or 0) if c_ent else 0.0
+        col_e = st.columns(3)
+        riesgo_ent = col_e[0].selectbox('Riesgo por operacion', [0.005, 0.01, 0.02], index=1,
+                                        format_func=lambda x: str(round(x * 100, 1)) + '%', key='riesgo_ent')
+        nivel_ent = col_e[1].selectbox('Nivel de margen minimo', [10.0, 20.0, 30.0], index=1,
+                                       format_func=lambda x: str(int(x * 100)) + '%', key='nivel_ent')
+        col_e[2].metric('Equity', usd(eq_ent))
+        try:
+            T_ent = ENT.tabla_todos(eq_ent, riesgo_ent, nivel_ent, mu_ent)
+        except Exception as e:
+            T_ent = pd.DataFrame(); st.caption('No se pudo calcular: ' + str(e)[:90])
+        if len(T_ent):
+            st.dataframe(T_ent[['instrumento', 'tipo', 'precio_ahora', 'entrada', 'objetivo', 'distancia',
+                                'lotes', 'ganancia_usd', 'margen', 'coste_spread', 'pct_del_objetivo']],
+                         hide_index=True, width='stretch', key='tabla_entradas')
+            st.markdown('**Comando para dejar la orden**')
+            cc = st.columns(2)
+            opciones = [r['instrumento'] + ' · ' + r['tipo'] for _, r in T_ent.iterrows()]
+            elegida = cc[0].selectbox('Entrada', opciones, key='sel_entrada')
+            fila = T_ent.iloc[opciones.index(elegida)]
+            cc[1].metric('Si llega al objetivo', usd(fila['ganancia_usd']))
+            st.code(ENT.comando(fila), language='powershell')
+            st.caption('La orden caduca en ' + str(ENT.VALIDEZ_HORAS) + ' horas si no se llena. '
+                       'El coste del spread es el ' + str(fila['pct_del_objetivo']) + '% del objetivo en esta.')
+
     sub = st.tabs([A.INSTRUMENTOS[s]['nombre'] + ' (' + s + ')' for s in A.INSTRUMENTOS])
     for pestana, sim in zip(sub, A.INSTRUMENTOS):
         with pestana:
