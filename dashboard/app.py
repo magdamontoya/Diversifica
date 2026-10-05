@@ -275,6 +275,8 @@ def grafico(sim, an, posiciones):
                       xaxis_rangeslider_visible=False, barmode='relative', bargap=0.05)
     fig.update_yaxes(range=[ymin - margen, ymax + margen])
     st.plotly_chart(fig, width='stretch', key='graf_' + sim)
+    st.caption('Ultima vela ' + str(d['uk'].iloc[-1])[:16] + ' · actualizado ' +
+               datetime.now(A.UK).strftime('%H:%M:%S'))
 
 
 def panel(an):
@@ -390,28 +392,36 @@ with tab_merc:
     panel_entradas()
 
     sub = st.tabs([A.INSTRUMENTOS[s]['nombre'] + ' (' + s + ')' for s in A.INSTRUMENTOS])
+    def _crear_panel_mercado(sim):
+        # El fragmento se crea con un NOMBRE DISTINTO por instrumento. Si los seis se llaman
+        # igual, Streamlit los identifica como el mismo y solo refresca uno: por eso las velas
+        # de las demas pestanas se quedaban congeladas.
+        @st.fragment(run_every=refresco)
+        def _panel():
+            an = A.analisis_instrumento(sim)
+            if an is None:
+                st.warning('Sin datos de ' + sim); return
+            c = A.cuenta()
+            izq, der = st.columns([7, 3])
+            with izq:
+                grafico(sim, an, c['posiciones'] if c else pd.DataFrame())
+                fl = an['flujo']
+                if fl is not None and len(fl.get('por_minuto', [])):
+                    pm = fl['por_minuto']
+                    fig = go.Figure(go.Bar(x=pm.index, y=pm['neto'],
+                                           marker_color=['#16a34a' if v >= 0 else '#dc2626' for v in pm['neto']]))
+                    fig.update_layout(title='Flujo neto minuto a minuto (ultimos 15)', height=220,
+                                      margin=dict(l=10, r=10, t=35, b=10), template='plotly_dark')
+                    st.plotly_chart(fig, width='stretch', key='flujo_' + sim)
+            with der:
+                panel(an)
+        _panel.__name__ = 'mercado_' + sim
+        _panel.__qualname__ = 'mercado_' + sim
+        return _panel
+
     for pestana, sim in zip(sub, A.INSTRUMENTOS):
         with pestana:
-            @st.fragment(run_every=refresco)
-            def mercado(sim=sim):
-                an = A.analisis_instrumento(sim)
-                if an is None:
-                    st.warning('Sin datos de ' + sim); return
-                c = A.cuenta()
-                izq, der = st.columns([7, 3])
-                with izq:
-                    grafico(sim, an, c['posiciones'] if c else pd.DataFrame())
-                    fl = an['flujo']
-                    if fl is not None and len(fl.get('por_minuto', [])):
-                        pm = fl['por_minuto']
-                        fig = go.Figure(go.Bar(x=pm.index, y=pm['neto'],
-                                               marker_color=['#16a34a' if v >= 0 else '#dc2626' for v in pm['neto']]))
-                        fig.update_layout(title='Flujo neto minuto a minuto (ultimos 15)', height=220,
-                                          margin=dict(l=10, r=10, t=35, b=10), template='plotly_dark')
-                        st.plotly_chart(fig, width='stretch', key='flujo_' + sim)
-                with der:
-                    panel(an)
-            mercado()
+            _crear_panel_mercado(sim)()
 
 # ================================================================
 # HISTORIAL
