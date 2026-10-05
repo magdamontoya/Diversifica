@@ -45,6 +45,9 @@ import operativa as OP
 import calculadora as CAL
 import entradas as ENT
 import rendimiento as RD
+import ejecucion as EJ
+import diagnostico as DG
+import informe_pdf as PDF
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
 
@@ -1074,6 +1077,93 @@ with tab_mia:
             pass
         st.download_button('Descargar mis operaciones (CSV)', dm.to_csv(index=False).encode('utf-8'),
                            'mis_operaciones.csv', 'text/csv', key='dl_mia')
+
+
+    # ================================================================
+    # COSTE DE EJECUCION — lo que ningun diario de operaciones mide
+    # ================================================================
+    st.divider()
+    st.subheader('Lo que te cuesta ejecutar')
+    st.caption('Cruza cada operacion cerrada con el tick del mercado en ese milisegundo. '
+               'De ahi sale cuanto del resultado se fue en spread, cuanto se perdio frente al '
+               'precio que habia disponible, y en que horas la ejecucion sale mas cara.')
+
+    col_ej = st.columns([2, 2, 3])
+    dias_ej = col_ej[0].selectbox('Periodo', [7, 30, 90, 365], index=1,
+                                  format_func=lambda x: 'ultimos ' + str(x) + ' dias', key='dias_ej')
+    carpeta_ej = col_ej[1].text_input('Carpeta de ticks', EJ.CARPETA_TICKS, key='carpeta_ej')
+    calcular_ej = col_ej[2].button('Calcular coste de ejecucion', key='btn_ejecucion',
+                                   width='stretch')
+
+    if calcular_ej:
+        with st.spinner('Cruzando operaciones con los ticks...'):
+            try:
+                ops_ej = EJ.desde_mt5(datetime.now() - timedelta(days=int(dias_ej)))
+                st.session_state['ops_ej'] = ops_ej
+                st.session_state['res_ej'] = EJ.analizar(ops_ej, carpeta_ej) if len(ops_ej) else None
+            except Exception as e:
+                st.session_state['res_ej'] = None
+                st.error('No se pudo calcular: ' + str(e)[:160])
+
+    res_ej = st.session_state.get('res_ej')
+    ops_ej = st.session_state.get('ops_ej')
+    if res_ej is None and calcular_ej:
+        st.info('Hacen falta los ticks de los instrumentos operados. Exportalos con '
+                'exportar_ticks.py y descomprime el zip en la carpeta indicada.')
+    elif res_ej is not None and not res_ej.get('ok'):
+        st.warning(res_ej.get('aviso', 'No se pudo cruzar con los ticks.'))
+    elif res_ej is not None and res_ej.get('ok'):
+        r_ej = EJ.resumen(res_ej)
+        k = st.columns(4)
+        k[0].metric('Coste de spread', usd(r_ej['coste_spread_total']),
+                    str(r_ej['pct_de_lo_ganado']) + '% de lo ganado', delta_color='inverse')
+        k[1].metric('Por operacion', usd(r_ej['coste_por_operacion']),
+                    str(r_ej['operaciones']) + ' operaciones', delta_color='off')
+        k[2].metric('Sin costes habrias hecho', usd(r_ej['resultado_sin_costes']),
+                    'real ' + usd(r_ej['resultado_real']), delta_color='off')
+        lv = EJ.limitada_vs_mercado(res_ej)
+        if lv:
+            k[3].metric('Ahorro con limitadas', usd(lv['ahorro_estimado']),
+                        usd(lv['por_operacion']) + ' por operacion', delta_color='off')
+        for linea in EJ.veredicto(res_ej):
+            st.markdown('- ' + linea)
+        cc = st.columns(2)
+        with cc[0]:
+            st.markdown('**Por instrumento**')
+            st.dataframe(EJ.por_instrumento(res_ej), hide_index=True, width='stretch', key='ej_instr')
+        with cc[1]:
+            st.markdown('**Por hora (Londres)**')
+            ph = EJ.por_hora_uk(res_ej)
+            if len(ph):
+                st.dataframe(ph, hide_index=True, width='stretch', key='ej_hora')
+                peor_h = ph.nlargest(1, 'veces_lo_normal')
+                if len(peor_h) and float(peor_h['veces_lo_normal'].iloc[0]) > 1.5:
+                    st.error('A las ' + str(int(peor_h['hora'].iloc[0])) + ':00 el spread esta ' +
+                             str(float(peor_h['veces_lo_normal'].iloc[0])) + ' veces por encima de lo normal.')
+
+        # ---- el informe en PDF, con todo lo anterior dentro ----
+        st.markdown('**Informe completo**')
+        cpdf = st.columns([3, 2])
+        nombre_pdf = cpdf[0].text_input('Nombre que aparece en el informe', '', key='nombre_pdf',
+                                        placeholder='Tu nombre o el del cliente')
+        if cpdf[1].button('Generar informe en PDF', key='btn_pdf', width='stretch'):
+            with st.spinner('Generando el informe...'):
+                try:
+                    dx = DG.diagnostico_completo(ops_ej, eq_mia)
+                    dx['ejecucion'] = dict(resumen=r_ej, veredicto=EJ.veredicto(res_ej),
+                                           por_instrumento=EJ.por_instrumento(res_ej),
+                                           por_hora=EJ.por_hora_uk(res_ej), limitada=lv)
+                    os.makedirs(OP.CARPETA, exist_ok=True)
+                    destino = os.path.join(OP.CARPETA, 'auditoria.pdf')
+                    PDF.generar(dx, destino, nombre_pdf, eq_mia)
+                    with open(destino, 'rb') as f:
+                        st.session_state['pdf_bytes'] = f.read()
+                except Exception as e:
+                    st.error('No se pudo generar: ' + str(e)[:200])
+        if st.session_state.get('pdf_bytes'):
+            st.download_button('Descargar auditoria.pdf', st.session_state['pdf_bytes'],
+                               'auditoria_' + datetime.now(A.UK).strftime('%Y%m%d') + '.pdf',
+                               'application/pdf', key='dl_pdf', width='stretch')
 
 
 # ================================================================

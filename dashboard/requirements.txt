@@ -5,3 +5,6 @@ numpy
 pytz
 MetaTrader5
 requests
+reportlab
+matplotlib
+pyarrow
