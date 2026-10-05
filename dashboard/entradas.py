@@ -20,6 +20,7 @@ import pandas as pd
 import MetaTrader5 as mt5
 
 import analisis as A
+import oportunidades as OP
 
 DIST_ATR = 1.0           # la limitada se pone a 1 ATR del precio
 OBJETIVO_ATR = 1.0       # el objetivo, a la misma distancia (1:1 fue lo mejor)
@@ -84,13 +85,45 @@ def entradas(sim, equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0):
     return pd.DataFrame(filas)
 
 
-def tabla_todos(equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0, instrumentos=None):
+def tabla_todos(equity, riesgo=0.01, nivel_margen=10.0, margen_usado=0.0, instrumentos=None,
+                alertas=None, solo_con_alerta=True):
+    """Una entrada por instrumento, solo donde hay alerta.
+
+    Sin alerta no hay entrada: el backtest dice que entrar sin senal cuesta dinero,
+    y la limitada solo mejora el precio, no convierte una mala idea en buena.
+    Si hay varias alertas del mismo instrumento, manda la de mejor nota.
+    """
     partes = []
-    for s in (instrumentos or list(A.INSTRUMENTOS)):
-        d = entradas(s, equity, riesgo, nivel_margen, margen_usado)
-        if d is not None and len(d): partes.append(d)
+    if solo_con_alerta:
+        if alertas is None:
+            try:
+                alertas = OP.escanear(equity=equity)
+            except Exception:
+                alertas = pd.DataFrame()
+        if alertas is None or len(alertas) == 0:
+            return pd.DataFrame()
+        al = alertas[alertas['direccion'].isin(['COMPRA', 'VENTA'])].copy()
+        if 'nota' in al.columns:
+            al['_orden'] = al['nota'].fillna(al.get('fuerza', 0))
+        else:
+            al['_orden'] = al.get('fuerza', 0)
+        al = al.sort_values('_orden', ascending=False).drop_duplicates('simbolo', keep='first')
+        for _, a in al.iterrows():
+            d = entradas(a['simbolo'], equity, riesgo, nivel_margen, margen_usado)
+            if d is None or len(d) == 0: continue
+            d = d[d['tipo'] == a['direccion']].copy()
+            if len(d) == 0: continue
+            d['alerta'] = a.get('tipo', '')
+            d['motivo'] = str(a.get('detalle', ''))[:70]
+            d['nota_alerta'] = a.get('nota', a.get('fuerza'))
+            partes.append(d)
+    else:
+        for s in (instrumentos or list(A.INSTRUMENTOS)):
+            d = entradas(s, equity, riesgo, nivel_margen, margen_usado)
+            if d is not None and len(d): partes.append(d)
     if not partes: return pd.DataFrame()
-    return pd.concat(partes, ignore_index=True)
+    return pd.concat(partes, ignore_index=True).sort_values(
+        'nota_alerta' if 'nota_alerta' in partes[0].columns else 'instrumento', ascending=False)
 
 
 def comando(fila):

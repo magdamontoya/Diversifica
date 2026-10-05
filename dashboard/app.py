@@ -354,15 +354,24 @@ with tab_merc:
                                        format_func=lambda x: str(int(x * 100)) + '%', key='nivel_ent')
         col_e[2].metric('Equity', usd(eq_ent), 'actualizado ' + datetime.now(A.UK).strftime('%H:%M:%S'),
                         delta_color='off')
+        solo_al = st.checkbox('Solo donde hay alerta activa', value=True, key='solo_alerta_ent',
+                              help='Sin alerta no hay entrada. Desmarcalo para ver los seis instrumentos.')
         try:
-            T_ent = ENT.tabla_todos(eq_ent, riesgo_ent, nivel_ent, mu_ent)
+            T_ent = ENT.tabla_todos(eq_ent, riesgo_ent, nivel_ent, mu_ent, solo_con_alerta=solo_al)
         except Exception as e:
             T_ent = pd.DataFrame(); st.caption('No se pudo calcular: ' + str(e)[:90])
+        if len(T_ent) == 0 and solo_al:
+            st.info('Ahora mismo no hay ninguna alerta activa con direccion, asi que no hay entrada. '
+                    'Esperar tambien es operar.')
         if len(T_ent):
-            st.dataframe(T_ent[['instrumento', 'tipo', 'precio_ahora', 'entrada', 'objetivo', 'falta',
-                                'cerca', 'lotes', 'ganancia_usd', 'margen', 'coste_spread',
-                                'pct_del_objetivo']],
-                         hide_index=True, width='stretch', key='tabla_entradas')
+            cols_ent = ['instrumento', 'tipo', 'precio_ahora', 'entrada', 'objetivo', 'falta',
+                        'cerca', 'lotes', 'ganancia_usd', 'margen', 'coste_spread', 'pct_del_objetivo']
+            if 'alerta' in T_ent.columns:
+                cols_ent = ['instrumento', 'tipo', 'alerta', 'nota_alerta'] + cols_ent[2:]
+            st.dataframe(T_ent[cols_ent], hide_index=True, width='stretch', key='tabla_entradas')
+            if 'motivo' in T_ent.columns:
+                for _, f_ in T_ent.iterrows():
+                    st.caption('**' + f_['instrumento'] + ' ' + f_['tipo'] + '** — ' + str(f_['motivo']))
             fij = T_ent['fijada'].iloc[0]; cam = T_ent['cambia'].iloc[0]
             st.caption('Los niveles salen del cierre de la vela de 1 hora de las ' + str(fij) +
                        ' y NO se mueven hasta las ' + str(cam) + '. Solo cambia la columna del precio '
