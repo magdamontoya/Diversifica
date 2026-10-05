@@ -754,9 +754,15 @@ with tab_op:
             for _, a in al.iterrows():
                 if a['direccion'] not in ('COMPRA', 'VENTA'):
                     st.warning(a['instrumento'] + ' · ' + a['tipo'] + ' · ' + a['detalle']); continue
-                cab = ('VALIDADA · ' if a.get('validada') else '') + a['direccion'] + ' ' + a['instrumento'] + \
+                coin = int(a.get('coinciden') or 0)
+                cab = (('COINCIDEN ' + str(coin) + ' · ') if coin >= 2 else '') + \
+                      ('VALIDADA · ' if a.get('validada') else '') + a['direccion'] + ' ' + a['instrumento'] + \
                       ' · ' + a['tipo'] + (' · nota ' + str(int(a['nota'])) + '/100' if pd.notna(a.get('nota')) else '')
-                with st.expander(cab, expanded=bool(a.get('validada'))):
+                with st.expander(cab, expanded=bool(a.get('validada')) or coin >= 2):
+                    if coin >= 2:
+                        st.success('**' + str(coin) + ' alertas coinciden en ' + a['direccion'].lower() +
+                                   ' sobre ' + a['instrumento'] + '.** En 12 meses, dos alertas de acuerdo '
+                                   'multiplican por tres el resultado esperado frente a una sola.')
                     st.markdown(('**Validada**: ' if a.get('validada') else '') + a['detalle'] +
                                 '  ·  plan del dia: ' + str(a['plan']))
                     k = st.columns(7)

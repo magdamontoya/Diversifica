@@ -35,6 +35,10 @@ import niveles as NV
 CARPETA = os.environ.get('DIVERSIFICA_INFORMES', 'C:/diversifica/informes')
 ARCHIVO = os.path.join(CARPETA, 'alertas.csv')
 MINUTOS_REVISION = (15, 60)
+# El horizonte que importa es 15 MINUTOS: en 12 meses, la banda de Bollinger da +0.0332 ATR
+# a 15 min y -0.0647 a 4 horas; el RSI extremo, +0.0155 a 15 min y -0.0325 a 1 hora.
+# La misma alerta cambia de signo segun cuando se mire.
+HORIZONTE_PRINCIPAL = 15
 
 
 def _atr(d, n=14):
@@ -187,8 +191,13 @@ def escanear(agenda_proxima=None, equity=0.0, tasas=None):
         if fl:
             pc = fl[5]['pct_compra']
             if pc >= 62 or pc <= 38:
-                add('Flujo extremo', 'COMPRA' if pc >= 62 else 'VENTA',
-                    str(pc) + '% de compradores en 5 minutos (neto ' + str(fl[5]['neto']) + ')', int(abs(pc - 50) * 2))
+                # INVERTIDA: en 12 meses, seguir el flujo extremo acertaba el 48.8%; ir en contra
+                # da +0.0243 ATR de resultado esperado y gana en los dos semestres (A +0.047, B +0.028).
+                # Cuando todos compran a la vez, el movimiento suele estar hecho.
+                add('Flujo agotado', 'VENTA' if pc >= 62 else 'COMPRA',
+                    str(pc) + '% de ' + ('compradores' if pc >= 62 else 'vendedores') +
+                    ' en 5 minutos (neto ' + str(fl[5]['neto']) + '): flujo extremo, suele agotarse',
+                    int(abs(pc - 50) * 2))
         # 4. extremos del rango
         r = an['rangos']
         if len(r):
@@ -202,10 +211,15 @@ def escanear(agenda_proxima=None, equity=0.0, tasas=None):
         h1 = A.velas(sim, 'H1', 10, cerradas=True)
         if len(h1) >= 5 and plan != 0:
             alto = float(h1['high'].iloc[-4:-1].max()); bajo = float(h1['low'].iloc[-4:-1].min())
-            if plan == 1 and p > alto:
-                add('Ruptura 3h', 'COMPRA', 'Rompe el maximo de 3 horas (' + str(round(alto, dec)) + ') con la tendencia a favor', 70)
-            if plan == -1 and p < bajo:
-                add('Ruptura 3h', 'VENTA', 'Rompe el minimo de 3 horas (' + str(round(bajo, dec)) + ') con la tendencia a favor', 70)
+            # INVERTIDA: seguir la ruptura acertaba el 47.3%, peor que el azar. En contra,
+            # a 15 minutos acierta el 54.1% con +0.0274 ATR y gana en los dos semestres.
+            # La mayoria de rupturas de 3 horas no tienen continuidad.
+            if p > alto:
+                add('Ruptura agotada', 'VENTA', 'Rompe el maximo de 3 horas (' + str(round(alto, dec)) +
+                    ') sin continuidad: las rupturas suelen devolverse', 70)
+            if p < bajo:
+                add('Ruptura agotada', 'COMPRA', 'Rompe el minimo de 3 horas (' + str(round(bajo, dec)) +
+                    ') sin continuidad: las rupturas suelen devolverse', 70)
         # 6. spread anormal
         sp = an['tick']['spread']
         if len(m5) > 20:
@@ -223,7 +237,17 @@ def escanear(agenda_proxima=None, equity=0.0, tasas=None):
     d = pd.DataFrame(alertas)
     if len(d) == 0: return d
     if 'nota' not in d.columns: d['nota'] = np.nan
-    d['orden'] = d['nota'].fillna(d['fuerza'])
+    # DOS ALERTAS DE ACUERDO: en el backtest, dos alertas coincidiendo multiplican por tres
+    # el resultado esperado (Bollinger + flujo agotado: 53.5% y +0.0762 ATR, A +0.11 y B +0.06).
+    d['coinciden'] = 0
+    for sim_ in d['simbolo'].unique():
+        if sim_ == '-': continue
+        g = d[(d['simbolo'] == sim_) & (d['direccion'].isin(['COMPRA', 'VENTA']))]
+        for dirn in ('COMPRA', 'VENTA'):
+            n_ = int((g['direccion'] == dirn).sum())
+            if n_ >= 2:
+                d.loc[(d['simbolo'] == sim_) & (d['direccion'] == dirn), 'coinciden'] = n_
+    d['orden'] = d['nota'].fillna(d['fuerza']) + d['coinciden'] * 8
     return d.sort_values(['validada', 'orden'], ascending=False).drop(columns=['orden']).reset_index(drop=True)
 
 
@@ -300,9 +324,21 @@ def marcador(dias=30):
                 fila['a_favor_' + str(m) + 'min_pct'] = round((v > 0).mean() * 100, 1) if len(v) else None
                 fila['mov_medio_' + str(m) + 'min_atr'] = round(v.mean(), 2) if len(v) else None
             filas.append(fila)
-        return pd.DataFrame(filas).sort_values('alertas', ascending=False)
+        T_ = pd.DataFrame(filas)
+        col15 = 'mov_medio_' + str(HORIZONTE_PRINCIPAL) + 'min_atr'
+        return T_.sort_values(col15 if col15 in T_.columns else 'alertas', ascending=False)
 
     por_tipo = resumen('tipo')
+    if 'coinciden' in d.columns:
+        co = d[d['coinciden'] >= 2]
+        if len(co):
+            fila = {'tipo': 'DOS O MAS ALERTAS DE ACUERDO', 'alertas': len(co)}
+            for m in MINUTOS_REVISION:
+                c = 'mov_' + str(m); v = co[c].dropna() if c in co else pd.Series(dtype=float)
+                fila['n_' + str(m) + 'min'] = len(v)
+                fila['a_favor_' + str(m) + 'min_pct'] = round((v > 0).mean() * 100, 1) if len(v) else None
+                fila['mov_medio_' + str(m) + 'min_atr'] = round(v.mean(), 2) if len(v) else None
+            por_tipo = pd.concat([pd.DataFrame([fila]), por_tipo], ignore_index=True)
     val = d[d['validada'] == True]
     if len(val):
         fila = {'tipo': 'SOLO VALIDADAS (nodo + direccion del dia)', 'alertas': len(val)}
