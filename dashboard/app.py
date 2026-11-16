@@ -48,6 +48,7 @@ import rendimiento as RD
 import ejecucion as EJ
 import diagnostico as DG
 import informe_pdf as PDF
+import giros as GI
 
 st.set_page_config(page_title='Diversifica', page_icon='📈', layout='wide')
 
@@ -303,6 +304,23 @@ def panel(an):
             st.caption('VWAP del dia ' + '{:,.{d}f}'.format(c_['vwap'], d=dec) + ' — ' +
                        ('de acuerdo con la direccion diaria (' + c_['direccion'].lower() + ')'
                         if c_['de_acuerdo'] else 'en desacuerdo con la direccion diaria'))
+    # --- aviso de giro, justo debajo de la nota ---
+    try:
+        gv = GI.aviso(an.get('simbolo'))
+    except Exception:
+        gv = None
+    if gv is None:
+        st.caption('Aviso de giro: modelo sin entrenar (python giros.py entrenar)')
+    elif gv['hay_aviso']:
+        st.warning('**GIRO POSIBLE — ' + gv['direccion'] + '** · la tendencia de las ultimas '
+                   '2 horas es ' + gv['tendencia_previa'].lower() + ' y el modelo detecta '
+                   'agotamiento (confianza ' + str(int(gv['confianza'])) + '/100).  \n'
+                   'Acierta el ' + str(gv['acierto_medido']) + '% en datos que no vio, y avisa '
+                   'hacia la mitad del movimiento, no en el extremo. Es un aviso, no una entrada.')
+    else:
+        st.caption('Aviso de giro: no (probabilidad ' + str(gv['probabilidad']) +
+                   ', hace falta ' + str(gv['umbral']) + ')')
+
     sq1, sq5 = an['squeeze_m1'], an['squeeze_m5']
     st.markdown('**Squeeze** — M1: ' + (sq1['punto'] + ' / ' + sq1['barra'] if sq1 else '-') +
                 ' · M5: ' + (sq5['punto'] + ' / ' + sq5['barra'] if sq5 else '-'))

@@ -15,3 +15,8 @@ plan_hoy.json
 __pycache__/
 *.pyc
 informes/
+
+execution-analysis/
+ticks_*.parquet
+*.pyc
+__pycache__/
